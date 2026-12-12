@@ -1,0 +1,93 @@
+{
+  "name": "@miorin/resonance",
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "description": "Isomorphic spatial co-reading canvas, immutable DAG annotation model, PDF/Markdown reader, and workbench engine.",
+  "keywords": [
+    "resonance",
+    "co-reading",
+    "spatial-canvas",
+    "annotations",
+    "papers",
+    "pdf",
+    "react"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "default": "./dist/core/index.js"
+    },
+    "./node": {
+      "types": "./dist/node/index.d.ts",
+      "default": "./dist/node/index.js"
+    },
+    "./node/pdf-worker": {
+      "types": "./dist/node/pdf-worker.d.ts",
+      "default": "./dist/node/pdf-worker.js"
+    },
+    "./react": {
+      "types": "./dist/react/index.d.ts",
+      "default": "./dist/react/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "README.zh.md",
+    "DESIGN.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "dependencies": {
+    "pdfjs-dist": "6.3.289",
+    "unpdf": "2.2.2",
+    "zod": "4.6.6"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "1.2.0"
+  },
+  "peerDependencies": {
+    "react": "^18.3.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mts",
+    "prepare": "npm run build 1>&2",
+    "typecheck": "tsc -p tsconfig.json",
+    "test:unit": "node --test",
+    "test": "npm run build && npm run test:unit",
+    "check": "npm run build && npm run typecheck && npm run test:unit && node scripts/build.mts --check"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.3",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "typescript": "5.7.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/miorin-chan/resonance.git"
+  },
+  "homepage": "https://github.com/miorin-chan/resonance#readme",
+  "bugs": {
+    "url": "https://github.com/miorin-chan/resonance/issues"
+  }
+}

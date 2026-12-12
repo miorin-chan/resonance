@@ -1,0 +1,9 @@
+# Changelog
+
+## 0.1.0
+
+- Extract the harness-agnostic spatial co-reading core (`@miorin/resonance/core`),
+  Node.js workbench/PDF/tools engine (`@miorin/resonance/node`), and React spatial canvas (`@miorin/resonance/react`)
+  from `@miorin/dsh-resonance`.
+- Introduce `MaterialBlobStore` (with `createDirectoryBlobStore`), framework-agnostic `createWorkbenchTools`,
+  and pluggable `ResonancePrimitives` (with standalone defaults).
