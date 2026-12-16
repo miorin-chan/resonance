@@ -7,7 +7,7 @@ export const canvasStyles: string = `
   min-block-size: 0;
   min-inline-size: 0;
   block-size: 100%;
-  overflow: hidden;
+  overflow: clip;
   container-type: inline-size;
   background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
@@ -52,7 +52,9 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   position: relative;
   flex: 1 1 auto;
   min-block-size: 0;
-  overflow: hidden;
+  /* clip, not hidden: a hidden box still scrolls when a descendant takes focus,
+     which would shift the HUD out of view. */
+  overflow: clip;
   cursor: grab;
   user-select: none;
 }
@@ -2182,9 +2184,10 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   z-index: 9;
 }
 
+/* The host composer layer spans the full canvas width, so the dock always clears it. */
 .dsh-resonance-canvas .rc-viewport-dock {
   position: absolute;
-  inset-block-end: 18px;
+  inset-block-end: calc(var(--dsh-composer-height, 0px) + 12px);
   inset-inline-end: 16px;
   z-index: 8;
   pointer-events: auto;
@@ -2707,7 +2710,6 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
 
 @container (max-width: 959px) {
   .dsh-resonance-canvas .rc-viewport-dock {
-    inset-block-end: calc(var(--dsh-composer-height, 0px) + 12px);
     inset-inline-end: 14px;
   }
 
