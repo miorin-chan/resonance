@@ -330,6 +330,33 @@ export function findFreeSpot(
   return { x: Math.round(maxRight + gap), y: baseY }
 }
 
+/**
+ * Readers grow to fit their content, but placement on the host only knows their stored size,
+ * so a new card can land on a reader's rendered body. Move each unpinned card that a reader
+ * covers to the nearest free spot below that reader; pinned cards keep the user's placement.
+ * @param readers - rendered boxes of expanded readers.
+ * @param cards - rendered card boxes in placement order, with their pinned state.
+ * @returns the new position of every card that has to move.
+ */
+export function resolveReaderOverlaps(
+  readers: readonly Box[],
+  cards: readonly { readonly id: string; readonly box: Box; readonly pinned: boolean }[],
+): { id: string; x: number; y: number }[] {
+  const placed = new Map(cards.map((card) => [card.id, card.box]))
+  const moves: { id: string; x: number; y: number }[] = []
+  for (const card of cards) {
+    if (card.pinned) continue
+    const covering = readers.filter((reader) => overlaps(card.box, reader, 0))
+    if (covering.length === 0) continue
+    const below = Math.max(...covering.map((reader) => reader.y + reader.height)) + DEFAULT_GAP
+    const others = [...readers, ...[...placed].filter(([id]) => id !== card.id).map(([, box]) => box)]
+    const spot = findFreeSpot({ x: card.box.x, y: below }, card.box, others)
+    placed.set(card.id, { ...card.box, ...spot })
+    moves.push({ id: card.id, ...spot })
+  }
+  return moves
+}
+
 export function placeNewMaterial(record: WorkbenchRecord): MaterialLayout {
   const expanded = record.materials.filter((item) => item.presentation === 'expanded')
   const preferred = expanded.length === 0

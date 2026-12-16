@@ -15,7 +15,7 @@ import {
 } from '../core/geometry.js'
 import { resolveInlinePresentation } from '../core/inline.js'
 import {
-  annotationWidthOf, computeTidyLayout, estimateAnnotationHeight, snapAnnotationWidth,
+  annotationWidthOf, computeTidyLayout, estimateAnnotationHeight, resolveReaderOverlaps, snapAnnotationWidth,
   type Box, type TidyLayoutPlan,
 } from '../core/layout.js'
 import { formatInputError, formatWorkbenchError, type Translate } from '../core/format.js'
@@ -1634,6 +1634,26 @@ export function ResonanceCanvas({
     const boxes = [...materialBoxes.values(), ...annotationBoxes.values()]
     updateCamera(fitBoundsCamera(boxes, width, height, getViewportInsets()), 'immediate')
   }, [materialBoxes, annotationBoxes, getViewportInsets, updateCamera])
+
+  // The host places cards against stored reader sizes, but readers grow to their content.
+  // Once a reader reports its rendered height, quietly move the unpinned cards it covers,
+  // trying each card once per stored position.
+  const overlapAttemptsRef = useRef(new Map<string, string>())
+  useEffect(() => {
+    if (!ready || gestureRef.current || dragOverrides.size > 0) return
+    const attempts = overlapAttemptsRef.current
+    const positionOf = (a: Annotation) => `${a.layout.x},${a.layout.y}`
+    const cards = annotations.flatMap((a) => {
+      const box = annotationBoxes.get(a.id)
+      return box ? [{ id: a.id, box, pinned: a.layout.pinned || attempts.get(a.id) === positionOf(a) }] : []
+    })
+    const moves = resolveReaderOverlaps([...materialBoxes.values()], cards)
+    if (moves.length === 0) return
+    const moved = new Set(moves.map((move) => move.id))
+    for (const a of annotations) if (moved.has(a.id)) attempts.set(a.id, positionOf(a))
+    api.mutate({ kind: 'applyLayout', materials: [], annotations: moves.map((move) => ({ ...move, pinned: false })) })
+      .catch(() => undefined)
+  }, [ready, api, annotations, annotationBoxes, materialBoxes, dragOverrides])
 
   const zoomViewport = useCallback((factor: number | 'reset') => {
     const rect = viewportRectRef.current ?? (viewportRectRef.current = viewportRef.current?.getBoundingClientRect() ?? null)

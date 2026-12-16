@@ -22,7 +22,7 @@ import {
   PDF_MAX_CANVAS_AXIS, PDF_MAX_CANVAS_PIXELS, PDF_PROGRESSIVE_PASS_MIN_PIXELS, screenToWorld, shouldMountPdfTextLayer,
   shouldRenderAnnotationBody, shouldRenderPdfBitmap, shouldRenderPdfTextLayer, snapToDevicePixel, zoomAtPoint,
   annotationWidthOf, computeTidyLayout, defaultAnnotationWidth, estimateAnnotationHeight, hasWideMarkdownStructure,
-  occupiedBoxes, overlaps, snapAnnotationWidth,
+  occupiedBoxes, overlaps, resolveReaderOverlaps, snapAnnotationWidth,
   applyResolvedMentions, mentionFallbackPaths, scanFileMentions, trimTrailingMentionPunctuation,
   createTranslator, formatErrorCode, formatFocus, formatInputError, formatRunFailure, formatStep,
   formatWorkbenchError, LABELS, markdownLabels, toolOnly, WORKBENCH_ERROR_CODES, WorkbenchError,
@@ -95,6 +95,26 @@ test('DAG validation rejects self-reply, missing targets, cycles, and format mis
     replyTo: [],
     anchor: { kind: 'text', materialId: img.id, start: 0, end: 1, quote: 'x' },
   }, 'user'), /does not match the original format/)
+})
+
+test('cards covered by a grown reader move below it, while pinned and clear cards stay', () => {
+  // Stored height 880 placed A1 at y=988; the rendered reader is 1041 tall (2026-12-16 UI review).
+  const reader: Box = { x: 60, y: 60, width: 680, height: 1041 }
+  const neighbour: Box = { x: 836, y: 60, width: 680, height: 1385 }
+  const covered = { id: 'a1', box: { x: 60, y: 988, width: 246, height: 74 }, pinned: false }
+  const pinned = { id: 'a2', box: { x: 300, y: 900, width: 246, height: 74 }, pinned: true }
+  const clear = { id: 'a3', box: { x: 60, y: 1300, width: 246, height: 74 }, pinned: false }
+  const moves = resolveReaderOverlaps([reader, neighbour], [covered, pinned, clear])
+  assert.equal(moves.length, 1)
+  const [move] = moves
+  assert.equal(move!.id, 'a1')
+  const moved = { ...covered.box, x: move!.x, y: move!.y }
+  assert.ok(moved.y >= reader.y + reader.height, 'the card clears the reader body')
+  for (const box of [reader, neighbour, clear.box]) assert.equal(overlaps(moved, box, 0), false)
+
+  // A card that never touches a reader, or a canvas without readers, needs no move.
+  assert.deepEqual(resolveReaderOverlaps([reader], [clear]), [])
+  assert.deepEqual(resolveReaderOverlaps([], [covered]), [])
 })
 
 test('spatial layout avoids overlaps, cascades replies, respects pinned coordinates, and syncs collapse/expand', () => {
