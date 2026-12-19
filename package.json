@@ -1,6 +1,6 @@
 {
   "name": "@miorin/resonance",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "type": "module",
   "description": "Isomorphic spatial co-reading canvas, immutable DAG annotation model, PDF/Markdown reader, and workbench engine.",

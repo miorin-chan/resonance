@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1 — 2026-12-19
+
+- Move overlapping spatial cards clear of readers that grow past their stored height.
+- Keep the zoom dock and HUD above the host composer so controls stay reachable.
+
 ## 0.1.0
 
 - Extract the harness-agnostic spatial co-reading core (`@miorin/resonance/core`),
