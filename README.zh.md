@@ -14,7 +14,7 @@ Node.js 工作区存储与 PDF/工具内核、八语词条及可插拔原语的 
 - `@miorin/resonance/node`：`WorkbenchStore`、`MaterialBlobStore` 与 `createDirectoryBlobStore`、工作区备份工具、
   文本/PDF 引文锚点解析、`readPdfAsset`、`PdfWorkerClient`、`ActivityTracker` 以及框架无关的 `createWorkbenchTools`。
 - `@miorin/resonance/node/pdf-worker`：持久化 PDF 处理工作线程入口。
-- `@miorin/resonance/react`：`<ResonanceCanvas>`、多格式阅读器、批注节点、连线层、活动抽屉、
+- `@miorin/resonance/react`：`<ResonanceCanvas>`、多格式阅读器、批注节点、连线层、浮层、
   样式生命周期与可插拔 `ResonancePrimitives`（内置独立默认原语）。
 
 ## 开发与校验
