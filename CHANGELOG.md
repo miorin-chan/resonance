@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 — 2026-12-22
+
+- Align localized copy across all eight locales with formal address and host terminology.
+
 ## 0.1.1 — 2026-12-19
 
 - Move overlapping spatial cards clear of readers that grow past their stored height.
