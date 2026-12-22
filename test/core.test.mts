@@ -2116,7 +2116,7 @@ test('eight-locale dictionaries stay synchronized and formatters localize states
   assert.equal(formatStep({ callId: '2', tool: 'finish_response', status: 'done', detail: { kind: 'finish-response' } }, zh), '回应已完成')
   assert.equal(formatRunFailure({ kind: 'failed', id: 'r1', code: 'no-tool-calls' }, zh), '模型未调用任何批注工具。')
   assert.equal(formatRunFailure({ kind: 'failed', id: 'r2', code: 'max-tokens' }, zh), '模型输出达到长度上限，未完成收尾。')
-  assert.equal(formatInputError({ code: 'text-too-long', params: { max: 20000 }, recordedInHistory: true }, zh), '无法保存材料。 单条见解不能超过 20000 个字符。 原生发送记录已保留在会话历史中。')
+  assert.equal(formatInputError({ code: 'text-too-long', params: { max: 20000 }, recordedInHistory: true }, zh), '无法保存材料。 单条见解不能超过 20000 个字符。 发送的内容已保留在会话历史中。')
   assert.equal(formatErrorCode('annotation-version-not-found', undefined, en), 'This annotation version does not exist.')
   assert.equal(formatErrorCode('annotation-version-not-found', undefined, zh), '该批注版本不存在。')
 
