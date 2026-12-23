@@ -139,6 +139,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   padding: 5px 12px;
   border: 1px solid var(--rc-model-accent);
   border-radius: 999px;
+  corner-shape: round;
   background: var(--dsw-alias-card-fill);
   box-shadow: var(--dsw-elevation-panel, 0 4px 14px rgba(0, 0, 0, 0.12));
   font-size: 0.86em;
@@ -429,6 +430,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   padding: 4px 10px;
   border: 1px solid var(--rc-user-accent);
   border-radius: 999px;
+  corner-shape: round;
   background: var(--dsw-alias-card-fill);
   color: var(--rc-user-ink);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
@@ -469,6 +471,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   padding: 2px 7px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font-size: 0.8em;
@@ -2090,6 +2093,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
 .dsh-resonance-canvas .rc-panel-count {
   padding: 0 5px;
   border-radius: 999px;
+  corner-shape: round;
   background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent);
   color: var(--dsw-alias-label-secondary);
   font-size: 11px;
@@ -2278,6 +2282,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   min-block-size: 36px;
   box-sizing: border-box;
   border-radius: 999px;
+  corner-shape: round;
   gap: 8px;
   padding: 4px 6px 4px 12px;
   box-shadow: var(--dsw-elevation-prominent, 0 8px 24px rgba(0, 0, 0, 0.16));
@@ -2335,6 +2340,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
 
 .dsh-resonance-canvas .rc-activity-drawer[data-compact='true'] {
   border-radius: 999px;
+  corner-shape: round;
 }
 
 .dsh-resonance-canvas .rc-activity-drawer[data-expanded='true'] {
@@ -2504,6 +2510,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   padding: 2px 8px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 999px;
+  corner-shape: round;
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
@@ -2696,6 +2703,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   gap: 6px;
   padding: 2px 6px 2px 10px;
   border-radius: 999px;
+  corner-shape: round;
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
   font-size: 12px;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
