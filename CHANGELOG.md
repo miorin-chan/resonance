@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3 — 2026-12-26
+
+- Keep canvas pills, chips, and count badges round under smooth-corner themes.
+
 ## 0.1.2 — 2026-12-22
 
 - Align localized copy across all eight locales with formal address and host terminology.
