@@ -31,6 +31,15 @@ export const canvasStyles: string = `
   --rc-model-badge-border: rgba(109, 74, 226, 0.45);
 }
 
+.dsh-resonance-canvas[data-conversation-composer-overlay] {
+  z-index: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  block-size: auto;
+  margin-block: 1px calc(-1 * var(--dsh-composer-height, 152px));
+  overflow: hidden;
+}
+
 body[data-ds-dark-theme] .dsh-resonance-canvas {
   --rc-user-accent: #eab338;
   --rc-user-ink: #f6ca5c;
