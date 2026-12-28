@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 — 2026-12-28
+
+- Size the canvas in the composer overlay independently of the host's overlay attribute selector.
+
 ## 0.1.3 — 2026-12-26
 
 - Keep canvas pills, chips, and count badges round under smooth-corner themes.
