@@ -2742,7 +2742,7 @@ const PdfPageItem = memo(function PdfPageItem({
           if (regionMode || !event.altKey || event.button !== 0 || !event.isPrimary) return
           event.preventDefault()
           event.stopPropagation()
-          event.currentTarget.setPointerCapture(event.pointerId)
+          event.currentTarget.setPointerCapture?.(event.pointerId)
           const bounds = event.currentTarget.getBoundingClientRect()
           const start = normalizedPoint(event.clientX, event.clientY, bounds)
           altDragRef.current = { id: event.pointerId, start, bounds }
@@ -2951,7 +2951,7 @@ const ImageViewer = memo(function ImageViewer({
           if (regionMode || !loaded || !event.altKey || event.button !== 0 || !event.isPrimary) return
           event.preventDefault()
           event.stopPropagation()
-          event.currentTarget.setPointerCapture(event.pointerId)
+          event.currentTarget.setPointerCapture?.(event.pointerId)
           const bounds = event.currentTarget.getBoundingClientRect()
           const start = normalizedPoint(event.clientX, event.clientY, bounds)
           altDragRef.current = { id: event.pointerId, start, bounds }
@@ -3195,7 +3195,7 @@ function RegionCapture({
     event.preventDefault()
     event.stopPropagation()
     event.currentTarget.focus({ preventScroll: true })
-    event.currentTarget.setPointerCapture(event.pointerId)
+    event.currentTarget.setPointerCapture?.(event.pointerId)
     const bounds = event.currentTarget.getBoundingClientRect()
     const point = pointAt(event, bounds)
     pointer.current = { id: event.pointerId, start: point, bounds }

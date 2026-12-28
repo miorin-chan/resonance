@@ -1,6 +1,6 @@
 import {
   cloneElement, createContext, useContext,
-  type ButtonHTMLAttributes, type ComponentType, type ForwardRefExoticComponent,
+  type ButtonHTMLAttributes, type ComponentType, type CSSProperties, type ForwardRefExoticComponent,
   type JSX, type ReactElement, type ReactNode, type RefAttributes,
 } from 'react'
 import type { MarkdownLabels } from '../core/format.js'
@@ -211,19 +211,21 @@ function DefaultStateDot({ state, size = 8, className }: StateDotProps): JSX.Ele
         : state === 'ongoing'
           ? 'var(--dsw-alias-state-business-primary, #3b82f6)'
           : 'var(--dsw-alias-label-tertiary, #94a3b8)'
+  const dotStyle: CSSProperties & { readonly cornerShape?: 'round' } = {
+    display: 'inline-block',
+    width: size,
+    height: size,
+    borderRadius: '50%',
+    cornerShape: 'round',
+    background: color,
+    flexShrink: 0,
+  }
   return (
     <span
       className={className}
       data-state={state}
       aria-hidden="true"
-      style={{
-        display: 'inline-block',
-        width: size,
-        height: size,
-        borderRadius: '50%',
-        background: color,
-        flexShrink: 0,
-      }}
+      style={dotStyle}
     />
   )
 }
