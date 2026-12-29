@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Build the canvas camera, dot grid, and edges on `@miorin/spatial-canvas`.
+  Import `Box`, `Camera`, the camera and edge geometry, `EdgesLayer`, and `useCounterScaleRef` from there;
+  `focusNearestMaterialCamera` is now `focusNearestCamera`, and `--rc-zoom` is now `--canvas-zoom`.
+
 ## 0.1.4 — 2026-12-28
 
 - Size the canvas in the composer overlay independently of the host's overlay attribute selector.

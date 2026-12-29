@@ -1,5 +1,7 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, KeyboardEvent, PointerEvent, RefObject } from 'react'
+import { boxIntersectsRect, screenToWorld, visibleWorldRect, type Box, type Camera } from '@miorin/spatial-canvas'
+import { useCounterScaleRef } from '@miorin/spatial-canvas/react'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist'
 import {
   isInPlaceAnchorAnnotation, MAX_QUOTE, READER_MAX_SIZE, READER_MIN_SIZE,
@@ -7,12 +9,11 @@ import {
 } from '../core/contract.js'
 import { classifyWorkbenchError } from '../core/errors.js'
 import {
-  boxIntersectsRect, computePdfCanvasDimensions, computePdfPageLayout, computePdfPageVisibility,
+  computePdfCanvasDimensions, computePdfPageLayout, computePdfPageVisibility,
   computePdfProgressivePreviewDimensions, effectivePdfRenderZoom, findPageSearchMatches, findTextAnchorMatch,
-  PDF_MAX_CANVAS_AXIS, PDF_MAX_CANVAS_PIXELS, screenToWorld, shouldMountPdfTextLayer, shouldRenderPdfBitmap,
-  visibleWorldRect, type Camera, type MaterialAnchorGeometry, type PdfSearchMatch,
+  PDF_MAX_CANVAS_AXIS, PDF_MAX_CANVAS_PIXELS, shouldMountPdfTextLayer, shouldRenderPdfBitmap,
+  type MaterialAnchorGeometry, type PdfSearchMatch,
 } from '../core/geometry.js'
-import type { Box } from '../core/layout.js'
 import { formatWorkbenchError, markdownLabels, type Translate } from '../core/format.js'
 import { useResonancePrimitives } from './primitives.js'
 import {
@@ -20,7 +21,6 @@ import {
   sharedPdfWorkerPool, type PdfJsModule, type SharedPdfWorkerLease,
 } from './pdf-runtime.js'
 import type { FlatOutlineItem, ReaderToolbarState } from './ReaderToolbar.js'
-import { useCounterScaleRef } from './zoom-registry.js'
 
 export interface ReaderFocusRequest {
   readonly key: number

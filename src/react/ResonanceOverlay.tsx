@@ -1,12 +1,12 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { LiveActivity, MaterialSummary } from '../core/contract.js'
-import { cubicEdgePath, type MaterialAnchorGeometry } from '../core/geometry.js'
-import type { Box } from '../core/layout.js'
+import { cubicEdgePath, type Box } from '@miorin/spatial-canvas'
+import { useCounterScaleRef } from '@miorin/spatial-canvas/react'
+import type { MaterialAnchorGeometry } from '../core/geometry.js'
 import { formatFocus, formatRunFailure, formatStep, markdownLabels, type Translate } from '../core/format.js'
 import type { WorkbenchKey } from '../core/labels.js'
 import { useActivityFocus, useActivityReasoning, useActivitySummary, type ActivityStore } from './activity-store.js'
 import { useResonancePrimitives } from './primitives.js'
-import { useCounterScaleRef } from './zoom-registry.js'
 
 export const ModelFocusNode = memo(function ModelFocusNode({
   activityStore, materialsById, materialBoxes, materialGeometries, annotationBoxes, fallbackAnnotationIds = [], t,

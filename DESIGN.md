@@ -19,9 +19,12 @@
 
 | 子路径 | 运行环境 | 职责与边界 |
 | --- | --- | --- |
-| `@miorin/resonance/core` | 全环境（零 Node / DOM / React） | 领域契约、错误分类、Zod Schema、双编号与 DAG 校验、不可变版本、内联拓扑、几何与相机变换、自动避让排版、呼唤上下文与系统提示词、`@file` 扫描、通用纯工具流过滤器、八语词条与格式化函数。 |
+| `@miorin/resonance/core` | 全环境（零 Node / DOM / React） | 领域契约、错误分类、Zod Schema、双编号与 DAG 校验、不可变版本、内联拓扑、锚点与检索几何、自动避让排版、呼唤上下文与系统提示词、`@file` 扫描、通用纯工具流过滤器、八语词条与格式化函数。 |
 | `@miorin/resonance/node`（含 `./node/pdf-worker`） | Node.js 22.18+ / 24+ | 原子串行 `WorkbenchStore`（默认 `.dsh/resonance`，支持自定义目录名）、`MaterialBlobStore` 接口与本地目录参考实现 `createDirectoryBlobStore`、工作区写时复制备份、引文偏移与 PDF 矩形定位、`PdfWorkerClient`、`readPdfAsset`、结构化 `ActivityTracker`、以及框架无关的 `createWorkbenchTools`。 |
-| `@miorin/resonance/react` | 浏览器 / React 18–19 | `<ResonanceCanvas>`、多格式展开阅读器（PDF/Markdown/文本/图片）、浮空阅读工具条、批注节点与版本步进器、连线画布、选区动作条、活动抽屉、样式生命周期与可插拔 `ResonancePrimitives`（内置零宿主依赖的默认原语实现）。 |
+| `@miorin/resonance/react` | 浏览器 / React 18–19 | `<ResonanceCanvas>`、多格式展开阅读器（PDF/Markdown/文本/图片）、浮空阅读工具条、批注节点与版本步进器、选区动作条、活动抽屉、样式生命周期与可插拔 `ResonancePrimitives`（内置零宿主依赖的默认原语实现）。 |
+
+相机、手势、点阵与连线画布来自 `@miorin/spatial-canvas`；
+本包只提供回复连线的内容（`buildReplyEdges`）、哪些元素保留滚轮，以及卡片自己的手势。
 
 ## 宿主适配契约
 

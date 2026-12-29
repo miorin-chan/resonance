@@ -1,6 +1,13 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import {
+  boxIntersectsRect, boxVisibleInViewport, fitBoundsCamera, focusTopReadableCamera, screenToWorld, visibleWorldRect,
+  type Box, type Camera, type ViewportInsets,
+} from '@miorin/spatial-canvas'
+import {
+  EdgesLayer, useSpatialCamera, ZoomRegistryContext, type BoxOverrides, type DrawEdges,
+} from '@miorin/spatial-canvas/react'
+import {
   activeAnnotationVersionOf, ANNOTATION_MAX_SIZE, ANNOTATION_MIN_SIZE, annotationVersionsOf,
   hiddenExpandedArticleAnnotationIds, isInPlaceAnchorAnnotation,
   READER_MAX_SIZE, READER_MIN_SIZE, sameAnchor, sameAnnotation, sameMaterialSummary,
@@ -8,15 +15,13 @@ import {
   type MaterialPresentation, type MaterialSummary, type Mutation, type WorkbenchApi,
 } from '../core/contract.js'
 import {
-  boxIntersectsRect, boxVisibleInViewport, clampZoom, descendantIdsOf, findUpstreamMaterialAnchorAnnotation,
-  fitBoundsCamera, focusNearestMaterialCamera, focusTopReadableCamera, focusWorldPoint, gridStepForZoom,
-  lineageOf, screenToWorld, shouldRenderAnnotationBody, snapToDevicePixel, visibleWorldRect, zoomAtPoint,
-  anchorWorldRect, type Camera, type MaterialAnchorGeometry, type ViewportInsets,
+  anchorWorldRect, buildReplyEdges, descendantIdsOf, findUpstreamMaterialAnchorAnnotation, lineageOf,
+  shouldRenderAnnotationBody, type MaterialAnchorGeometry,
 } from '../core/geometry.js'
 import { resolveInlinePresentation } from '../core/inline.js'
 import {
   annotationWidthOf, computeTidyLayout, estimateAnnotationHeight, resolveReaderOverlaps, snapAnnotationWidth,
-  type Box, type TidyLayoutPlan,
+  type TidyLayoutPlan,
 } from '../core/layout.js'
 import { formatInputError, formatWorkbenchError, type Translate } from '../core/format.js'
 import type { WorkbenchKey } from '../core/labels.js'
@@ -30,7 +35,6 @@ import {
   type ReplyOptionSummary, type ReplyTargetSummary, type ResolvedSourceTarget,
 } from './AnnotationNode.js'
 import { ensureCanvasStyles } from './canvas-style.js'
-import { EdgesLayer } from './EdgesLayer.js'
 import { MaterialsBackupPanel } from './MaterialsBackupPanel.js'
 import { ReaderFrame, type ReaderFocusRequest } from './ReaderFrame.js'
 import { ReaderToolbar, type ReaderToolbarState } from './ReaderToolbar.js'
@@ -39,7 +43,6 @@ import { SelectionBar } from './SelectionBar.js'
 import {
   createActivityStore, useActivityFocus, useCanvasActivityMeta, useInputError, type ActivityStore,
 } from './activity-store.js'
-import { createZoomScaleRegistry, ZoomRegistryContext } from './zoom-registry.js'
 
 const EMPTY_MATERIALS: readonly MaterialSummary[] = []
 const EMPTY_ANNOTATIONS: readonly Annotation[] = []
@@ -182,7 +185,6 @@ type InlineComposerState = {
 }
 
 type Gesture =
-  | { readonly kind: 'pan'; readonly startX: number; readonly startY: number; readonly originX: number; readonly originY: number }
   | { readonly kind: 'marquee'; readonly startWX: number; readonly startWY: number; readonly currentWX: number; readonly currentWY: number }
   | { readonly kind: 'moveMaterial'; readonly id: string; readonly startX: number; readonly startY: number; readonly originX: number; readonly originY: number; readonly originPinned: boolean; readonly moved: boolean }
   | { readonly kind: 'resizeMaterial'; readonly id: string; readonly startX: number; readonly startY: number; readonly originX: number; readonly originY: number; readonly originW: number; readonly originH: number }
@@ -275,14 +277,28 @@ function resolveMaterialJumpMark(
   })
 }
 
-function viewportCenterWorldY(
-  camera: Camera,
-  viewportHeight: number,
-  insets: ViewportInsets,
-): number | undefined {
-  if (viewportHeight <= 0 || camera.zoom <= 0) return undefined
-  const availH = Math.max(80, viewportHeight - (insets.top ?? 0) - (insets.bottom ?? 0))
-  return ((insets.top ?? 0) + availH / 2 - camera.y) / camera.zoom
+/** Lists, editors, and the focused card's own overflow scroll themselves; elsewhere the wheel pans the canvas. */
+function scrollsNatively(event: WheelEvent): boolean {
+  const target = event.target as HTMLElement | null
+  if (target?.closest('.rc-activity-body, .rc-reply-picker ul, .rc-index-list, .rc-pdf-outline-panel, textarea')) {
+    return true
+  }
+  const scrollableBody = target?.closest('.rc-annotation-node[data-focused="true"][data-custom-height="true"] .rc-node-body')
+  if (scrollableBody && scrollableBody.scrollHeight > scrollableBody.clientHeight + 1) return true
+  const scrollableInline = target?.closest('.rc-annotation-node[data-custom-height="true"]:is([data-focused="true"], :has(.rc-inline-item[data-focused="true"])) .rc-inline-contexts')
+  if (scrollableInline && scrollableInline.scrollHeight > scrollableInline.clientHeight + 1) return true
+  if (Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return false
+  const wideBlock = target?.closest(
+    '.rc-annotation-node[data-focused="true"] .rc-node-body pre,'
+    + ' .rc-annotation-node[data-focused="true"] .rc-node-body table,'
+    + ' .rc-annotation-node[data-focused="true"] .rc-node-body .katex-display,'
+    + ' .rc-annotation-node[data-focused="true"] .rc-node-body :is(p, h1, h2, h3, h4, h5, h6, ul, ol):has(.katex),'
+    + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body pre,'
+    + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body table,'
+    + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body .katex-display,'
+    + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body :is(p, h1, h2, h3, h4, h5, h6, ul, ol):has(.katex)',
+  )
+  return Boolean(wideBlock && wideBlock.scrollWidth > wideBlock.clientWidth + 1)
 }
 
 const FocusActiveButton = memo(function FocusActiveButton({
@@ -699,55 +715,38 @@ export function ResonanceCanvas({
   const annotationsById = useMemo(() => new Map(annotations.map((a) => [a.id, a])), [annotations])
 
   const sectionRef = useRef<HTMLElement>(null)
-  const worldRef = useRef<HTMLDivElement>(null)
-  const gridRef = useRef<HTMLDivElement>(null)
-  const zoomReadoutRef = useRef<HTMLButtonElement>(null)
-  const [camera, setCamera] = useState<Camera>(() => cachedView?.camera ?? { x: 0, y: 0, zoom: 1 })
-  const cameraRef = useRef(camera)
-  const committedCameraRef = useRef(camera)
-  const zoomRegistry = useMemo(() => createZoomScaleRegistry(cachedView?.camera.zoom ?? 1), [])
-  const lastGridStepRef = useRef(gridStepForZoom(camera.zoom))
-  const cameraRafRef = useRef(0)
-  const cameraMovingRef = useRef(false)
-  const lastMotionKindRef = useRef<'pan' | 'zoom'>('pan')
-  const cameraSettleTimerRef = useRef<number | undefined>(undefined)
-  const cameraMoveStartListenersRef = useRef(new Set<() => void>())
-  const cameraSettleListenersRef = useRef(new Set<() => void>())
-  const lastInteractiveSyncRef = useRef(0)
-
-  const subscribeCameraMoveStart = useCallback((listener: () => void) => {
-    cameraMoveStartListenersRef.current.add(listener)
-    return () => {
-      cameraMoveStartListenersRef.current.delete(listener)
-    }
+  const hoverTimerRef = useRef<number | undefined>(undefined)
+  const spaceHeldRef = useRef(false)
+  const edgesDrawRef = useRef<DrawEdges | null>(null)
+  const liveDomBoxOverridesRef = useRef(new Map<string, Box>())
+  const getViewportInsets = useCallback((): ViewportInsets => {
+    const el = sectionRef.current
+    const composerH = el ? parseFloat(getComputedStyle(el).getPropertyValue('--dsh-composer-height')) || 0 : 0
+    return { top: 68, right: 40, bottom: Math.round(composerH + 64), left: 40 }
   }, [])
-
-  const subscribeCameraSettle = useCallback((listener: () => void) => {
-    cameraSettleListenersRef.current.add(listener)
-    return () => {
-      cameraSettleListenersRef.current.delete(listener)
-    }
-  }, [])
-
-  const viewportRef = useRef<HTMLDivElement>(null)
-  const viewportRectRef = useRef<{ readonly left: number; readonly top: number; readonly width: number; readonly height: number } | null>(null)
-  const syncViewportRect = useCallback(() => {
-    const el = viewportRef.current
-    if (el) viewportRectRef.current = el.getBoundingClientRect()
-  }, [])
-  const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 })
+  const spatial = useSpatialCamera({
+    initialCamera: cachedView?.camera,
+    getInsets: getViewportInsets,
+    onFrame: (next) => edgesDrawRef.current?.(next, liveDomBoxOverridesRef.current),
+    keepsWheel: (event) => !spaceHeldRef.current && scrollsNatively(event),
+  })
+  const {
+    camera, viewportSize, cameraRef, movingRef: cameraMovingRef, viewportSizeRef, viewportRef, worldRef,
+    syncViewportRect, viewportRect, updateCamera, startPan, isPanning, fitBoxes, panToBox, zoomBy,
+    subscribeMoveStart: subscribeCameraMoveStart, subscribeSettle: subscribeCameraSettle,
+    alignTop: alignBoxTop, focusTop: focusMaterialTop, focusNearest: focusMaterialNearest,
+    ensureVisible: ensureBoxVisible, centerWorldY: currentViewportCenterWorldY,
+  } = spatial
+  useEffect(() => subscribeCameraMoveStart(() => window.clearTimeout(hoverTimerRef.current)), [subscribeCameraMoveStart])
 
   useLayoutEffect(() => {
     ensureCanvasStyles(sectionRef.current?.ownerDocument)
   }, [])
-  const viewportSizeRef = useRef(viewportSize)
-  viewportSizeRef.current = viewportSize
   const didAutoFitRef = useRef(cachedView?.didAutoFit ?? false)
   const seenMaterialIdsRef = useRef<Set<string> | null>(null)
   const seenAnnotationIdsRef = useRef<Set<string> | null>(null)
 
   const [spaceHeld, setSpaceHeld] = useState(false)
-  const spaceHeldRef = useRef(false)
   spaceHeldRef.current = spaceHeld
   const [shiftHeld, setShiftHeld] = useState(false)
   const [selectMode, setSelectMode] = useState(false)
@@ -758,7 +757,6 @@ export function ResonanceCanvas({
   const focusedIdRef = useRef(focusedId)
   focusedIdRef.current = focusedId
   const [hoveredId, setHoveredId] = useState<string | null>(null)
-  const hoverTimerRef = useRef<number | undefined>(undefined)
   const [hoveredSourceTarget, setHoveredSourceTarget] = useState<{ readonly materialId: string; readonly annotationId: string } | null>(null)
   const [pulsedSource, setPulsedSource] = useState<{ readonly materialId: string; readonly annotationId: string } | null>(null)
   const sourcePulseTimerRef = useRef<number | undefined>(undefined)
@@ -782,10 +780,8 @@ export function ResonanceCanvas({
   annotationResizeOverridesRef.current = annotationResizeOverrides
   const marqueeRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<Gesture | null>(null)
-  const liveDomBoxOverridesRef = useRef(new Map<string, Box>())
   const activeDragElRef = useRef<HTMLElement | null>(null)
   const readerResizeGhostRef = useRef<HTMLDivElement>(null)
-  const edgesDrawRef = useRef<((cam?: Camera, boxOverrides?: ReadonlyMap<string, Box>) => void) | null>(null)
   const cardElementsRef = useRef(new Map<string, HTMLElement>())
   const cardElementIdsRef = useRef(new WeakMap<Element, string>())
   const pendingMeasuredHeightsRef = useRef(new Map<string, number>())
@@ -1183,6 +1179,14 @@ export function ResonanceCanvas({
   )
   const lineage = focusLineage ?? hoverLineage
   const dimUnrelated = focusLineage !== null
+  const lineageEdges = lineage?.edges ?? null
+  const replyEdges = useCallback((overrides: BoxOverrides | null) => buildReplyEdges(
+    annotations,
+    overrides ? { get: (id) => overrides.get(id) ?? annotationAnchorBoxes.get(id) } : annotationAnchorBoxes,
+    lineageEdges,
+    dimUnrelated,
+    inlineState.effectivelyInlinedIds,
+  ), [annotations, annotationAnchorBoxes, lineageEdges, dimUnrelated, inlineState.effectivelyInlinedIds])
 
   useEffect(() => {
     saveSessionView(sessionId, { camera, didAutoFit: didAutoFitRef.current, dismissedRunId })
@@ -1464,183 +1468,28 @@ export function ResonanceCanvas({
     })
   }, [])
 
-  const applyCameraToDom = useCallback((cam: Camera, moving: boolean) => {
-    const world = worldRef.current
-    if (world) {
-      const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1
-      const tx = moving ? cam.x : snapToDevicePixel(cam.x, dpr)
-      const ty = moving ? cam.y : snapToDevicePixel(cam.y, dpr)
-      world.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${cam.zoom})`
-    }
-    zoomRegistry.setZoom(cam.zoom)
-    if (gridRef.current) {
-      const targetStep = gridStepForZoom(cam.zoom)
-      if (!moving && lastGridStepRef.current !== targetStep) {
-        lastGridStepRef.current = targetStep
-        gridRef.current.style.backgroundSize = `${targetStep}px ${targetStep}px`
-      }
-      const step = lastGridStepRef.current
-      const ox = ((cam.x % step) + step) % step
-      const oy = ((cam.y % step) + step) % step
-      gridRef.current.style.transform = `translate3d(${ox}px, ${oy}px, 0)`
-    }
-    if (zoomReadoutRef.current) {
-      zoomReadoutRef.current.textContent = `${Math.round(cam.zoom * 100)}%`
-    }
-    edgesDrawRef.current?.(cam, liveDomBoxOverridesRef.current)
-  }, [zoomRegistry])
-
-  const updateCamera = useCallback((nextOrFn: Camera | ((prev: Camera) => Camera), mode: 'immediate' | 'interactive' = 'immediate') => {
-    const prevCam = cameraRef.current
-    const next = typeof nextOrFn === 'function' ? nextOrFn(prevCam) : nextOrFn
-    const isZoomStep = Math.abs(next.zoom - prevCam.zoom) > 1e-6
-    cameraRef.current = next
-    if (!cameraRafRef.current) {
-      cameraRafRef.current = window.requestAnimationFrame(() => {
-        cameraRafRef.current = 0
-        applyCameraToDom(cameraRef.current, cameraMovingRef.current)
-      })
-    }
-    if (mode === 'immediate') {
-      cameraMovingRef.current = false
-      lastMotionKindRef.current = 'pan'
-      window.clearTimeout(cameraSettleTimerRef.current)
-      committedCameraRef.current = next
-      setCamera(next)
-      for (const listener of cameraSettleListenersRef.current) listener()
-      return
-    }
-    const wasMoving = cameraMovingRef.current
-    cameraMovingRef.current = true
-    if (isZoomStep) lastMotionKindRef.current = 'zoom'
-    else if (!wasMoving) lastMotionKindRef.current = 'pan'
-    if (!wasMoving) {
-      window.clearTimeout(hoverTimerRef.current)
-      for (const listener of cameraMoveStartListenersRef.current) listener()
-    }
-    const now = performance.now()
-    const committed = committedCameraRef.current
-    const zoomChanged = Math.abs(next.zoom - committed.zoom) > 0.001
-    if (
-      !zoomChanged
-      && now - lastInteractiveSyncRef.current >= 360
-      && (Math.abs(next.x - committed.x) >= 720 || Math.abs(next.y - committed.y) >= 720)
-    ) {
-      lastInteractiveSyncRef.current = now
-      committedCameraRef.current = next
-      startTransition(() => setCamera(next))
-    }
-    window.clearTimeout(cameraSettleTimerRef.current)
-    const settleMs = lastMotionKindRef.current === 'zoom' ? 220 : 150
-    cameraSettleTimerRef.current = window.setTimeout(() => {
-      cameraMovingRef.current = false
-      lastMotionKindRef.current = 'pan'
-      applyCameraToDom(cameraRef.current, false)
-      committedCameraRef.current = cameraRef.current
-      setCamera(cameraRef.current)
-      for (const listener of cameraSettleListenersRef.current) listener()
-    }, settleMs)
-  }, [applyCameraToDom])
-
   useEffect(() => () => {
-    if (cameraRafRef.current) window.cancelAnimationFrame(cameraRafRef.current)
-    window.clearTimeout(cameraSettleTimerRef.current)
     window.clearTimeout(hoverTimerRef.current)
     window.clearTimeout(sourcePulseTimerRef.current)
     window.clearTimeout(inlinePulseTimerRef.current)
   }, [])
 
-  const getViewportInsets = useCallback((): ViewportInsets => {
-    const el = sectionRef.current
-    const composerH = el ? parseFloat(getComputedStyle(el).getPropertyValue('--dsh-composer-height')) || 0 : 0
-    return { top: 68, right: 40, bottom: Math.round(composerH + 64), left: 40 }
-  }, [])
-
-  const panToBox = useCallback((box: Box) => {
-    const { width, height } = viewportSizeRef.current
-    if (width <= 0 || height <= 0) return
-    const insets = getViewportInsets()
-    updateCamera((prev) => focusWorldPoint(
-      box.x + box.width / 2,
-      box.y + box.height / 2,
-      width,
-      height,
-      Math.max(0.75, prev.zoom),
-      insets,
-    ), 'immediate')
-  }, [getViewportInsets, updateCamera])
-
-  const focusMaterialTop = useCallback((box: Box) => {
-    const { width, height } = viewportSizeRef.current
-    if (width <= 0 || height <= 0) return
-    const insets = getViewportInsets()
-    updateCamera((prev) => focusTopReadableCamera(box, width, height, insets, Math.max(1, prev.zoom)), 'immediate')
-  }, [getViewportInsets, updateCamera])
-
-  const focusMaterialNearest = useCallback((box: Box, preferredWorldY?: number) => {
-    const { width, height } = viewportSizeRef.current
-    if (width <= 0 || height <= 0) return
-    const insets = getViewportInsets()
-    updateCamera(
-      (prev) => focusNearestMaterialCamera(box, width, height, prev, insets, preferredWorldY),
-      'immediate',
-    )
-  }, [getViewportInsets, updateCamera])
-
-  const currentViewportCenterWorldY = useCallback(
-    () => viewportCenterWorldY(cameraRef.current, viewportSizeRef.current.height, getViewportInsets()),
-    [getViewportInsets],
+  const panToWorldRect = useCallback(
+    (worldBox: Box, alignTop = false) => (alignTop ? alignBoxTop : panToBox)(worldBox),
+    [alignBoxTop, panToBox],
   )
 
-  const panToWorldRect = useCallback((worldBox: Box, alignTop = false) => {
-    const { width, height } = viewportSizeRef.current
-    if (width <= 0 || height <= 0) return
-    const insets = getViewportInsets()
-    if (alignTop) {
-      updateCamera((prev) => {
-        const zoom = clampZoom(Math.max(0.75, prev.zoom))
-        const availW = Math.max(80, width - (insets.left ?? 0) - (insets.right ?? 0))
-        const screenCenterX = (insets.left ?? 0) + availW / 2
-        return {
-          x: Math.round(screenCenterX - (worldBox.x + worldBox.width / 2) * zoom),
-          y: Math.round((insets.top ?? 0) + 20 - worldBox.y * zoom),
-          zoom,
-        }
-      }, 'immediate')
-      return
-    }
-    panToBox(worldBox)
-  }, [getViewportInsets, panToBox, updateCamera])
-
-  const ensureBoxVisible = useCallback((box: Box, minZoom = 0.75) => {
-    const { width, height } = viewportSizeRef.current
-    if (width <= 0 || height <= 0) return
-    const insets = getViewportInsets()
-    const current = cameraRef.current
-    if (current.zoom < minZoom || !boxVisibleInViewport(box, width, height, current, insets)) {
-      updateCamera(focusWorldPoint(
-        box.x + box.width / 2,
-        box.y + box.height / 2,
-        width,
-        height,
-        Math.max(minZoom, current.zoom),
-        insets,
-      ), 'immediate')
-    }
-  }, [getViewportInsets, updateCamera])
-
-  const fitCanvas = useCallback(() => {
-    const { width, height } = viewportSizeRef.current
-    const boxes = [...materialBoxes.values(), ...annotationBoxes.values()]
-    updateCamera(fitBoundsCamera(boxes, width, height, getViewportInsets()), 'immediate')
-  }, [materialBoxes, annotationBoxes, getViewportInsets, updateCamera])
+  const fitCanvas = useCallback(
+    () => fitBoxes([...materialBoxes.values(), ...annotationBoxes.values()]),
+    [materialBoxes, annotationBoxes, fitBoxes],
+  )
 
   // The host places cards against stored reader sizes, but readers grow to their content.
   // Once a reader reports its rendered height, quietly move the unpinned cards it covers,
   // trying each card once per stored position.
   const overlapAttemptsRef = useRef(new Map<string, string>())
   useEffect(() => {
-    if (!ready || gestureRef.current || dragOverrides.size > 0) return
+    if (!ready || gestureRef.current || isPanning() || dragOverrides.size > 0) return
     const attempts = overlapAttemptsRef.current
     const positionOf = (a: Annotation) => `${a.layout.x},${a.layout.y}`
     const cards = annotations.flatMap((a) => {
@@ -1653,41 +1502,7 @@ export function ResonanceCanvas({
     for (const a of annotations) if (moved.has(a.id)) attempts.set(a.id, positionOf(a))
     api.mutate({ kind: 'applyLayout', materials: [], annotations: moves.map((move) => ({ ...move, pinned: false })) })
       .catch(() => undefined)
-  }, [ready, api, annotations, annotationBoxes, materialBoxes, dragOverrides])
-
-  const zoomViewport = useCallback((factor: number | 'reset') => {
-    const rect = viewportRectRef.current ?? (viewportRectRef.current = viewportRef.current?.getBoundingClientRect() ?? null)
-    if (!rect) {
-      if (factor === 'reset') updateCamera((c) => ({ ...c, zoom: clampZoom(1) }), 'immediate')
-      return
-    }
-    const cx = rect.left + rect.width / 2
-    const cy = rect.top + rect.height / 2
-    updateCamera((c) => zoomAtPoint(c, factor === 'reset' ? 1 / c.zoom : factor, cx, cy, rect), 'immediate')
-  }, [updateCamera])
-
-  useEffect(() => {
-    const el = viewportRef.current
-    if (!el) return
-    const sync = () => {
-      viewportRectRef.current = el.getBoundingClientRect()
-    }
-    const observer = new ResizeObserver(([entry]) => {
-      sync()
-      setViewportSize({
-        width: Math.floor(entry.contentRect.width),
-        height: Math.floor(entry.contentRect.height),
-      })
-    })
-    observer.observe(el)
-    window.addEventListener('resize', sync)
-    sync()
-    setViewportSize({ width: el.clientWidth, height: el.clientHeight })
-    return () => {
-      observer.disconnect()
-      window.removeEventListener('resize', sync)
-    }
-  }, [])
+  }, [ready, api, annotations, annotationBoxes, materialBoxes, dragOverrides, isPanning])
 
   useEffect(() => {
     if (!hasSnapshot) return
@@ -1732,59 +1547,6 @@ export function ResonanceCanvas({
     updateCamera(nextCam, 'immediate')
     saveSessionView(sessionId, { camera: nextCam, didAutoFit: true, dismissedRunId })
   }, [hasSnapshot, materials, annotations, viewportSize.width, viewportSize.height, materialBoxes, annotationBoxes, getViewportInsets, panToBox, focusMaterialTop, updateCamera, sessionId, dismissedRunId])
-
-  useEffect(() => {
-    const el = viewportRef.current
-    if (!el) return
-    const onWheel = (event: WheelEvent) => {
-      const target = event.target as HTMLElement | null
-      if (event.ctrlKey || event.metaKey) {
-        event.preventDefault()
-        const rawDelta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY
-        const clamped = Math.max(-40, Math.min(40, rawDelta))
-        const factor = Math.exp(-clamped * 0.006)
-        const rect = viewportRectRef.current ?? (viewportRectRef.current = el.getBoundingClientRect())
-        updateCamera((prev) => zoomAtPoint(prev, factor, event.clientX, event.clientY, rect), 'interactive')
-        return
-      }
-      if (!spaceHeldRef.current) {
-        if (target?.closest('.rc-activity-body, .rc-reply-picker ul, .rc-index-list, .rc-pdf-outline-panel, textarea')) {
-          return
-        }
-        const scrollableBody = target?.closest('.rc-annotation-node[data-focused="true"][data-custom-height="true"] .rc-node-body') as HTMLElement | null
-        if (scrollableBody && scrollableBody.scrollHeight > scrollableBody.clientHeight + 1) {
-          return
-        }
-        const scrollableInline = target?.closest('.rc-annotation-node[data-custom-height="true"]:is([data-focused="true"], :has(.rc-inline-item[data-focused="true"])) .rc-inline-contexts') as HTMLElement | null
-        if (scrollableInline && scrollableInline.scrollHeight > scrollableInline.clientHeight + 1) {
-          return
-        }
-        if (Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
-          const wideBlock = target?.closest(
-            '.rc-annotation-node[data-focused="true"] .rc-node-body pre,'
-            + ' .rc-annotation-node[data-focused="true"] .rc-node-body table,'
-            + ' .rc-annotation-node[data-focused="true"] .rc-node-body .katex-display,'
-            + ' .rc-annotation-node[data-focused="true"] .rc-node-body :is(p, h1, h2, h3, h4, h5, h6, ul, ol):has(.katex),'
-            + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body pre,'
-            + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body table,'
-            + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body .katex-display,'
-            + ' .rc-inline-item[data-focused="true"] .rc-inline-item-body :is(p, h1, h2, h3, h4, h5, h6, ul, ol):has(.katex)',
-          ) as HTMLElement | null
-          if (wideBlock && wideBlock.scrollWidth > wideBlock.clientWidth + 1) {
-            return
-          }
-        }
-      }
-      event.preventDefault()
-      updateCamera((prev) => ({
-        ...prev,
-        x: prev.x - event.deltaX,
-        y: prev.y - event.deltaY,
-      }), 'interactive')
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [updateCamera])
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -2064,15 +1826,8 @@ export function ResonanceCanvas({
       if (!gesture) return
       const zoom = cameraRef.current.zoom
 
-      if (gesture.kind === 'pan') {
-        const dx = event.clientX - gesture.startX
-        const dy = event.clientY - gesture.startY
-        updateCamera((prev) => ({ ...prev, x: gesture.originX + dx, y: gesture.originY + dy }), 'interactive')
-        return
-      }
-
       if (gesture.kind === 'marquee') {
-        const rect = viewportRectRef.current ?? (viewportRectRef.current = viewportRef.current?.getBoundingClientRect() ?? null)
+        const rect = viewportRect()
         if (!rect) return
         const world = screenToWorld(event.clientX, event.clientY, rect, cameraRef.current)
         gestureRef.current = { ...gesture, currentWX: world.x, currentWY: world.y }
@@ -2177,11 +1932,6 @@ export function ResonanceCanvas({
       resetLiveDomVisuals()
       if (sectionRef.current) {
         delete sectionRef.current.dataset.resizing
-      }
-
-      if (gesture.kind === 'pan') {
-        updateCamera(cameraRef.current, 'immediate')
-        return
       }
 
       if (gesture.kind === 'marquee') {
@@ -2357,20 +2107,20 @@ export function ResonanceCanvas({
       window.removeEventListener('pointerup', onPointerUp)
       window.removeEventListener('pointercancel', onPointerUp)
     }
-  }, [updateCamera])
+  }, [cameraRef, viewportRect])
+
+  /** The card under the pointer claims its own gesture first; a pan replaces it. */
+  function replaceGestureWithPan(event: ReactPointerEvent<HTMLDivElement>) {
+    gestureRef.current = null
+    activeDragElRef.current = null
+    startPan(event)
+  }
 
   function onViewportPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
     syncViewportRect()
-    const liveCamera = cameraRef.current
     if (event.button === 1 || (event.button === 0 && spaceHeld)) {
       event.preventDefault()
-      gestureRef.current = {
-        kind: 'pan',
-        startX: event.clientX,
-        startY: event.clientY,
-        originX: liveCamera.x,
-        originY: liveCamera.y,
-      }
+      replaceGestureWithPan(event)
       return
     }
     if (event.button !== 0) return
@@ -2379,9 +2129,9 @@ export function ResonanceCanvas({
       if (target.closest('button, a, input, textarea, select, .rc-hud-cluster, .rc-viewport-dock, .rc-reader-toolbar-dock, .rc-index-panel, .rc-selection-dock, .rc-activity-drawer, .rc-composer-hint, .rc-inline-composer, .rc-banner')) {
         return
       }
-      const rect = viewportRectRef.current ?? (viewportRectRef.current = viewportRef.current?.getBoundingClientRect() ?? null)
+      const rect = viewportRect()
       if (!rect) return
-      const world = screenToWorld(event.clientX, event.clientY, rect, liveCamera)
+      const world = screenToWorld(event.clientX, event.clientY, rect, cameraRef.current)
       gestureRef.current = {
         kind: 'marquee',
         startWX: world.x,
@@ -2397,13 +2147,7 @@ export function ResonanceCanvas({
     setFocusedId(null)
     setIndexOpen(false)
     setBackupPanelOpen(false)
-    gestureRef.current = {
-      kind: 'pan',
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: liveCamera.x,
-      originY: liveCamera.y,
-    }
+    replaceGestureWithPan(event)
   }
 
   const triggerSourcePulse = useCallback((materialId: string, annotationId: string) => {
@@ -3280,11 +3024,6 @@ export function ResonanceCanvas({
   )
   const focusedMaterialId = focusedId ? (annotationsById.get(focusedId)?.anchor?.materialId ?? null) : null
   const showMaterialCode = materials.length >= 2
-  const liveCamera = cameraRef.current
-  const dpr = typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1
-  const worldTx = cameraMovingRef.current ? liveCamera.x : snapToDevicePixel(liveCamera.x, dpr)
-  const worldTy = cameraMovingRef.current ? liveCamera.y : snapToDevicePixel(liveCamera.y, dpr)
-  const gridStep = lastGridStepRef.current
   const cullRect = viewportSize.width > 0 && viewportSize.height > 0
     ? visibleWorldRect(viewportSize.width, viewportSize.height, camera, 960)
     : null
@@ -3301,23 +3040,10 @@ export function ResonanceCanvas({
       data-panning={spaceHeld || undefined}
     >
       <div className="rc-viewport" ref={viewportRef} onPointerEnter={syncViewportRect} onPointerDown={onViewportPointerDown}>
-        <div
-          ref={gridRef}
-          className="rc-grid-backdrop"
-          style={{
-            backgroundSize: `${gridStep}px ${gridStep}px`,
-            transform: `translate3d(${((liveCamera.x % gridStep) + gridStep) % gridStep}px, ${((liveCamera.y % gridStep) + gridStep) % gridStep}px, 0)`,
-          }}
-        />
+        <div ref={spatial.gridRef} className="rc-grid-backdrop" style={spatial.gridStyle()} />
 
-        <ZoomRegistryContext.Provider value={zoomRegistry}>
-        <div
-          ref={worldRef}
-          className="rc-world"
-          style={{
-            transform: `translate3d(${worldTx}px, ${worldTy}px, 0) scale(${liveCamera.zoom})`,
-          }}
-        >
+        <ZoomRegistryContext.Provider value={spatial.zoomRegistry}>
+        <div ref={worldRef} className="rc-world" style={spatial.worldStyle()}>
           <ModelFocusNode
             activityStore={activityStore}
             materialsById={materialsById}
@@ -3532,11 +3258,8 @@ export function ResonanceCanvas({
         </ZoomRegistryContext.Provider>
 
         <EdgesLayer
-          annotations={annotations}
-          annotationAnchorBoxes={annotationAnchorBoxes}
-          lineageEdges={lineage?.edges ?? null}
-          excludedNodeIds={inlineState.effectivelyInlinedIds}
-          dimUnrelated={dimUnrelated}
+          className="rc-edges-layer"
+          edges={replyEdges}
           viewportWidth={viewportSize.width}
           viewportHeight={viewportSize.height}
           cameraRef={cameraRef}
@@ -3658,23 +3381,23 @@ export function ResonanceCanvas({
         <div className="rc-viewport-dock" onPointerDown={(e) => e.stopPropagation()}>
           <div className="rc-hud-island">
             <Tooltip label={t('zoomOut')} portal>
-              <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('zoomOut')} onClick={() => zoomViewport(1 / 1.2)}>
+              <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('zoomOut')} onClick={() => zoomBy(1 / 1.2)}>
                 −
               </button>
             </Tooltip>
             <Tooltip label={t('resetZoom')} portal>
               <button
-                ref={zoomReadoutRef}
+                ref={spatial.zoomReadoutRef}
                 type="button"
                 className="rc-hud-btn rc-zoom-btn"
                 aria-label={t('resetZoom')}
-                onClick={() => zoomViewport('reset')}
+                onClick={() => zoomBy('reset')}
               >
-                {Math.round(liveCamera.zoom * 100)}%
+                {Math.round(cameraRef.current.zoom * 100)}%
               </button>
             </Tooltip>
             <Tooltip label={t('zoomIn')} portal>
-              <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('zoomIn')} onClick={() => zoomViewport(1.2)}>
+              <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('zoomIn')} onClick={() => zoomBy(1.2)}>
                 +
               </button>
             </Tooltip>

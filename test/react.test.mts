@@ -83,9 +83,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.ok(readerStart > 0 && readerEnd > readerStart)
   const readerJsx = canvasSrc.slice(readerStart, readerEnd)
   assert.equal(/\bon[A-Z]\w*=\{(?:async )?\(/.test(readerJsx), false, 'ReaderFrame must receive stable memoized callbacks')
-  assert.equal(canvasSrc.includes('.backgroundPosition'), false, 'Dot grid backdrop must translate on GPU rather than repainting backgroundPosition')
-  assert.equal(canvasSrc.includes('querySelectorAll'), false, 'Camera transform loop must not querySelectorAll inside .rc-world')
-  assert.equal(canvasSrc.includes("world.style.setProperty('--rc-zoom'"), false, 'Camera transform loop must not mutate --rc-zoom on .rc-world')
+  assert.equal(canvasSrc.includes('querySelectorAll'), false, 'Camera frames must not querySelectorAll inside .rc-world')
   assert.equal(canvasSrc.includes('<style>{canvasStyles}</style>'), false, 'Canvas styles must be injected once instead of remounting an inline <style>')
   assert.match(canvasSrc, /handleHoverAnnotation[\s\S]*?cameraMovingRef\.current/, 'Canvas must suppress hover lineage updates during camera motion')
 
@@ -97,7 +95,6 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.equal(pdfViewerSrc.includes('disableFontFace: false'), true)
   assert.equal(pdfViewerSrc.includes('disableFontFace: true'), false)
   assert.equal(pdfViewerSrc.includes("scratch.getContext('2d', { alpha: false })"), false)
-  assert.ok(canvasSrc.includes('snapToDevicePixel'))
   assert.equal(pdfViewerSrc.includes('renderPriority={visibility.centerDistSq}'), false)
   assert.equal(pdfViewerSrc.includes('setRenderZoom'), false)
   assert.ok(pdfViewerSrc.includes('onCameraMoveStartSubscribe') && pdfViewerSrc.includes('pauseAndCancelActive'))
@@ -137,7 +134,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.ok(tidyStart > 0 && tidyEnd > tidyStart)
   assert.equal(/\b(?:updateCamera|fitBoundsCamera|focusTopReadableCamera)\b/.test(canvasSrc.slice(tidyStart, tidyEnd)), false)
 
-  assert.ok(canvasSrc.includes('focusNearestMaterialCamera') && canvasSrc.includes('findUpstreamMaterialAnchorAnnotation'))
+  assert.ok(canvasSrc.includes('focusMaterialNearest') && canvasSrc.includes('findUpstreamMaterialAnchorAnnotation'))
   const focusPaperStart = canvasSrc.indexOf('const handleFocusPaper = useCallback(')
   const focusPaperEnd = canvasSrc.indexOf('\n  const handleEditAnnotation =', focusPaperStart)
   assert.ok(focusPaperStart > 0 && focusPaperEnd > focusPaperStart)
@@ -179,44 +176,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.match(annotationNodeSrc, /if\s*\(focused\s*&&\s*target\.closest\('\.rc-node-body,\s*\.rc-node-quote'\)\)\s*return/)
   assert.match(annotationNodeSrc, /sel\.removeAllRanges\(\)/)
 
-  // EdgesLayer & AnnotationNode rendering with standalone defaultResonancePrimitives
-  const edgesBundle = await build({
-    entryPoints: [resolve(import.meta.dirname, '../src/react/EdgesLayer.tsx')],
-    bundle: true,
-    format: 'esm',
-    platform: 'neutral',
-    write: false,
-    plugins: [stubReactPlugin()],
-  })
-  const { EdgesLayer, buildReplyEdges } = await import(`data:text/javascript;base64,${Buffer.from(edgesBundle.outputFiles[0]!.text).toString('base64')}`)
-  const a1Box = { x: 0, y: 0, width: 100, height: 60 }
-  const a2Box = { x: 200, y: 0, width: 100, height: 60 }
-  const a3Box = { x: 200, y: 120, width: 100, height: 60 }
-  const edgeEl = EdgesLayer({
-    annotations: [
-      { id: 'a1', code: 'A1', author: 'user', text: '1', anchor: null, replyTo: [], revision: 1, pendingDeletion: false, createdAt: 1, updatedAt: 1, layout: { x: 0, y: 0, pinned: true } },
-      { id: 'a2', code: 'A2', author: 'model', text: '2', anchor: null, replyTo: ['a1'], revision: 1, pendingDeletion: false, createdAt: 2, updatedAt: 2, layout: { x: 200, y: 0, pinned: true } },
-      { id: 'a3', code: 'A3', author: 'model', text: '3', anchor: null, replyTo: ['a1'], revision: 1, pendingDeletion: false, createdAt: 3, updatedAt: 3, layout: { x: 200, y: 120, pinned: true } },
-    ],
-    annotationAnchorBoxes: new Map([['a1', a1Box], ['a2', a2Box], ['a3', a3Box]]),
-    lineageEdges: new Set(['reply:a1->a2']),
-    viewportWidth: 1000,
-    viewportHeight: 800,
-    cameraRef: { current: { x: 0, y: 0, zoom: 1 } },
-  })
-  assert.equal(edgeEl.type, 'canvas')
-  assert.equal(edgeEl.props.className, 'rc-edges-layer')
-  const renderedPaths = buildReplyEdges(
-    [
-      { id: 'a1', code: 'A1', author: 'user', text: '1', anchor: null, replyTo: [], revision: 1, pendingDeletion: false, createdAt: 1, updatedAt: 1, layout: { x: 0, y: 0, pinned: true } },
-      { id: 'a2', code: 'A2', author: 'model', text: '2', anchor: null, replyTo: ['a1'], revision: 1, pendingDeletion: false, createdAt: 2, updatedAt: 2, layout: { x: 200, y: 0, pinned: true } },
-      { id: 'a3', code: 'A3', author: 'model', text: '3', anchor: null, replyTo: ['a1'], revision: 1, pendingDeletion: false, createdAt: 3, updatedAt: 3, layout: { x: 200, y: 120, pinned: true } },
-    ],
-    new Map([['a1', a1Box], ['a2', a2Box], ['a3', a3Box]]),
-    new Set(['reply:a1->a2']),
-  )
-  assert.deepEqual(renderedPaths.map((p: any) => p.state), ['dimmed', 'active'])
-
+  // AnnotationNode rendering with standalone defaultResonancePrimitives
   const nodeBundle = await build({
     entryPoints: [resolve(import.meta.dirname, '../src/react/AnnotationNode.tsx')],
     bundle: true,

@@ -154,7 +154,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   font-size: 0.86em;
   z-index: 6;
   pointer-events: none;
-  transform: scale(calc(1 / min(1, var(--rc-zoom, 1))));
+  transform: scale(calc(1 / min(1, var(--canvas-zoom, 1))));
   transform-origin: left bottom;
 }
 
@@ -455,7 +455,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transform: scale(calc(1 / min(1, var(--rc-zoom, 1))));
+  transform: scale(calc(1 / min(1, var(--canvas-zoom, 1))));
   transform-origin: left top;
 }
 
@@ -933,7 +933,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
 
 .dsh-resonance-canvas .rc-inplace-actions {
   position: absolute;
-  transform: translateY(calc(-100% - 6px)) scale(calc(1 / min(1, var(--rc-zoom, 1))));
+  transform: translateY(calc(-100% - 6px)) scale(calc(1 / min(1, var(--canvas-zoom, 1))));
   transform-origin: left bottom;
   display: inline-flex;
   align-items: center;

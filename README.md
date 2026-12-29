@@ -2,16 +2,15 @@
 
 English | [中文](README.zh.md)
 
-Isomorphic spatial co-reading library providing the immutable DAG annotation model,
-layout and camera geometry engine, Node.js workspace storage, PDF worker and collaboration tools,
-eight-locale dictionaries, and React spatial canvas.
+Isomorphic spatial co-reading library providing the immutable DAG annotation model, layout engine,
+Node.js workspace storage, PDF worker and collaboration tools, eight-locale dictionaries, and React spatial canvas.
 
 See [DESIGN.md](DESIGN.md) for architecture boundaries, contracts, and invariants.
 
 ## Subpath exports
 
 - `@miorin/resonance` / `@miorin/resonance/core`: pure TypeScript domain contract, Zod schemas,
-  DAG & immutable version graph mutations, inline topology, auto-layout, camera & search geometry,
+  DAG & immutable version graph mutations, inline topology, auto-layout, anchor & search geometry,
   summon prompt builder, `CO_READER_SYSTEM_PROMPT`, `toolOnly` stream filter, eight-locale `LABELS`, and formatters.
 - `@miorin/resonance/node`: `WorkbenchStore`, `MaterialBlobStore` & `createDirectoryBlobStore`,
   workspace backup helpers, quote-to-anchor resolvers, `readPdfAsset`, `PdfWorkerClient`,

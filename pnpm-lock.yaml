@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@miorin/spatial-canvas':
+        specifier: link:../spatial-canvas
+        version: link:../spatial-canvas
       pdfjs-dist:
         specifier: 6.3.289
         version: 6.3.289

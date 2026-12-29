@@ -13,21 +13,20 @@ import {
   moveAnnotation, moveMaterial, presentAnnotation, presentMaterial, replaceMaterial, resizeAnnotation, resizeMaterial,
   resolveAnnotation, resolveMaterial, selectAnnotationVersion,
   resolveInlinePresentation,
-  anchorWorldRect, ANNOTATION_LOD_MIN_ZOOM, boxIntersectsRect, boxVisibleInViewport, buildReplyEdges,
-  clampZoom, computePdfCanvasDimensions, computePdfPageLayout, computePdfPageVisibility,
-  computePdfProgressivePreviewDimensions, cubicEdgeGeometry,
-  cubicEdgePath, descendantIdsOf, effectivePdfRenderZoom, filterAnnotations, findPageSearchMatches,
-  findTextAnchorMatch, findTextSearchMatches, findUpstreamMaterialAnchorAnnotation, fitBoundsCamera, focusNearestMaterialCamera,
-  focusTopReadableCamera, focusWorldPoint, gridStepForZoom, lineageOf,
-  PDF_MAX_CANVAS_AXIS, PDF_MAX_CANVAS_PIXELS, PDF_PROGRESSIVE_PASS_MIN_PIXELS, screenToWorld, shouldMountPdfTextLayer,
-  shouldRenderAnnotationBody, shouldRenderPdfBitmap, shouldRenderPdfTextLayer, snapToDevicePixel, zoomAtPoint,
+  anchorWorldRect, ANNOTATION_LOD_MIN_ZOOM, buildReplyEdges,
+  computePdfCanvasDimensions, computePdfPageLayout, computePdfPageVisibility,
+  computePdfProgressivePreviewDimensions, descendantIdsOf, effectivePdfRenderZoom, filterAnnotations,
+  findPageSearchMatches, findTextAnchorMatch, findTextSearchMatches, findUpstreamMaterialAnchorAnnotation, lineageOf,
+  PDF_MAX_CANVAS_AXIS, PDF_MAX_CANVAS_PIXELS, PDF_PROGRESSIVE_PASS_MIN_PIXELS, shouldMountPdfTextLayer,
+  shouldRenderAnnotationBody, shouldRenderPdfBitmap, shouldRenderPdfTextLayer,
   annotationWidthOf, computeTidyLayout, defaultAnnotationWidth, estimateAnnotationHeight, hasWideMarkdownStructure,
   occupiedBoxes, overlaps, resolveReaderOverlaps, snapAnnotationWidth,
   applyResolvedMentions, mentionFallbackPaths, scanFileMentions, trimTrailingMentionPunctuation,
   createTranslator, formatErrorCode, formatFocus, formatInputError, formatRunFailure, formatStep,
   formatWorkbenchError, LABELS, markdownLabels, toolOnly, WORKBENCH_ERROR_CODES, WorkbenchError,
-  type Annotation, type Box, type MaterialAnchorGeometry, type ToolOnlyStreamChunk, type WorkbenchKey, type WorkbenchRecord, type WorkbenchSnapshot,
+  type Annotation, type MaterialAnchorGeometry, type ToolOnlyStreamChunk, type WorkbenchKey, type WorkbenchRecord, type WorkbenchSnapshot,
 } from '../dist/core/index.js'
+import type { Box } from '@miorin/spatial-canvas'
 import { describeFile, describeImage } from '../dist/node/index.js'
 
 const insight = (text: string, replyTo: readonly string[] = []) => ({ text, replyTo, anchor: null })
@@ -244,49 +243,8 @@ test('buildSummonPrompt includes selected annotations, direct upstream/downstrea
   assert.equal(child.code, 'A3')
 })
 
-test('geometry helpers convert coordinates, zoom around cursor, fit bounds, build edges, and trace lineage', () => {
-  assert.equal(clampZoom(0.01), 0.1)
-  assert.equal(clampZoom(10), 2.5)
-  assert.equal(clampZoom(Number.NaN), 1)
-
-  const rect = { left: 100, top: 50 }
-  const cam = { x: 40, y: 20, zoom: 2 }
-  const before = screenToWorld(300, 190, rect, cam)
-  assert.deepEqual(before, { x: 80, y: 60 })
-  const zoomed = zoomAtPoint(cam, 0.5, 300, 190, rect)
-  assert.equal(zoomed.zoom, 1)
-  const after = screenToWorld(300, 190, rect, zoomed)
-  assert.deepEqual(after, before)
-
-  const fit = fitBoundsCamera([{ x: 100, y: 100, width: 400, height: 200 }], 1200, 800)
-  assert.ok(fit.zoom > 0.25 && fit.zoom <= 1.05)
-  assert.deepEqual(fitBoundsCamera([], 1200, 800), { x: 0, y: 0, zoom: 1 })
-  const focused = focusWorldPoint(300, 200, 1000, 600, 1)
-  assert.deepEqual(focused, { x: 200, y: 100, zoom: 1 })
-
-  // Asymmetric insets shift the fitted and focused camera center upward above the bottom composer
-  const insets = { top: 60, right: 40, bottom: 260, left: 40 }
-  const fitWithInsets = fitBoundsCamera([{ x: 0, y: 0, width: 400, height: 200 }], 1000, 800, insets)
-  assert.ok(fitWithInsets.y < fit.y + 100)
-  const focusedWithInsets = focusWorldPoint(200, 100, 1000, 800, 1, insets)
-  // Unobstructed center: x = 40 + 920/2 = 500, y = 60 + 480/2 = 300
-  assert.deepEqual(focusedWithInsets, { x: 300, y: 200, zoom: 1 })
-  assert.equal(boxVisibleInViewport({ x: 150, y: 50, width: 100, height: 100 }, 1000, 800, focusedWithInsets, insets), true)
-  assert.equal(boxVisibleInViewport({ x: 150, y: 460, width: 100, height: 100 }, 1000, 800, focusedWithInsets, insets), false)
-
-  const hEdge = cubicEdgePath({ x: 0, y: 0, width: 100, height: 80 }, { x: 240, y: 0, width: 100, height: 80 })
-  assert.deepEqual(hEdge.from, { x: 100, y: 40 })
-  assert.deepEqual(hEdge.to, { x: 240, y: 40 })
-  assert.match(hEdge.d, /^M 100\.0 40\.0 C /)
-
-  const vEdge = cubicEdgePath({ x: 0, y: 0, width: 100, height: 80 }, { x: 10, y: 260, width: 100, height: 80 })
-  assert.deepEqual(vEdge.from, { x: 50, y: 80 })
-  assert.deepEqual(vEdge.to, { x: 60, y: 260 })
-  const geomEdge = cubicEdgeGeometry({ x: 0, y: 0, width: 100, height: 80 }, { x: 240, y: 0, width: 100, height: 80 })
-  assert.equal(geomEdge.d, hEdge.d)
-  assert.ok(geomEdge.bounds.x <= 100 && geomEdge.bounds.x + geomEdge.bounds.width >= 240)
-
-  // buildReplyEdges culls offscreen edges and orders active lineage edges last
+test('reply edges mark lineage, low zoom drops card bodies, and lineage follows replies both ways', () => {
+  // buildReplyEdges orders active lineage edges last
   const edgeAnns = [
     { id: 'e1', code: 'A1' as const, author: 'user' as const, text: '1', anchor: null, replyTo: [], revision: 1, pendingDeletion: false, createdAt: 1, updatedAt: 1, layout: { x: 0, y: 0, pinned: true } },
     { id: 'e2', code: 'A2' as const, author: 'model' as const, text: '2', anchor: null, replyTo: ['e1'], revision: 1, pendingDeletion: false, createdAt: 2, updatedAt: 2, layout: { x: 200, y: 0, pinned: true } },
@@ -299,18 +257,13 @@ test('geometry helpers convert coordinates, zoom around cursor, fit bounds, buil
     ['e3', { x: 5000, y: 5000, width: 100, height: 60 }],
     ['e4', { x: 5300, y: 5000, width: 100, height: 60 }],
   ])
-  const culledEdges = buildReplyEdges(edgeAnns, edgeBoxes, new Set(['reply:e1->e2']), true, { x: -50, y: -50, width: 450, height: 300 })
-  assert.deepEqual(culledEdges.map((e) => [e.key, e.state]), [['reply:e1->e2', 'active']])
-  const allOrderedEdges = buildReplyEdges(edgeAnns, edgeBoxes, new Set(['reply:e3->e4']), true, null)
-  assert.deepEqual(allOrderedEdges.map((e) => e.state), ['dimmed', 'active'])
+  const orderedEdges = buildReplyEdges(edgeAnns, edgeBoxes, new Set(['reply:e1->e2']))
+  assert.deepEqual(orderedEdges.map((e) => [e.key, e.state]), [['reply:e3->e4', 'dimmed'], ['reply:e1->e2', 'active']])
 
   assert.equal(shouldRenderAnnotationBody(ANNOTATION_LOD_MIN_ZOOM - 0.1, false, false), false)
   assert.equal(shouldRenderAnnotationBody(ANNOTATION_LOD_MIN_ZOOM - 0.1, true, false), true)
   assert.equal(shouldRenderAnnotationBody(ANNOTATION_LOD_MIN_ZOOM - 0.1, false, true), true)
   assert.equal(shouldRenderAnnotationBody(ANNOTATION_LOD_MIN_ZOOM, false, false), true)
-
-  assert.equal(boxIntersectsRect({ x: 10, y: 10, width: 50, height: 50 }, { x: 40, y: 40, width: 30, height: 30 }), true)
-  assert.equal(boxIntersectsRect({ x: 10, y: 10, width: 50, height: 50 }, { x: 70, y: 70, width: 30, height: 30 }), false)
 
   const record = emptyRecord()
   const m1 = addMaterial(record, describeFile({ name: 'paper.pdf', bytes: 100, attachmentId: 'att' }))
@@ -629,31 +582,6 @@ test('in-place anchor annotations, unrolled PDF geometry, readable top focus, an
   const textFallbackBox = anchorWorldRect(textMark.anchor as any, matBox, { ...textGeom, markBoxes: undefined })
   assert.equal(textFallbackBox.y, 200 + 40 + 0.1 * 500)
 
-  // focusTopReadableCamera aligns top of tall unrolled papers rather than zooming out to a sliver
-  const tallCam = focusTopReadableCamera({ x: 60, y: 60, width: 680, height: 9000 }, 1280, 800, { top: 108, right: 48, bottom: 160, left: 48 }, 0.95)
-  assert.equal(tallCam.zoom, 0.95)
-  assert.equal(tallCam.y, Math.round(108 + 20 - 60 * 0.95))
-
-  // focusNearestMaterialCamera preserves mid-paper reading Y instead of jumping to top, while clamping top/bottom bounds
-  const insets = { top: 108, right: 48, bottom: 160, left: 48 }
-  const tallPaperBox = { x: 60, y: 60, width: 680, height: 9000 }
-  const midCam = { x: -800, y: Math.round(108 + 532 / 2 - 3200), zoom: 1 }
-  const nearMid = focusNearestMaterialCamera(tallPaperBox, 1280, 800, midCam, insets)
-  assert.equal(nearMid.zoom, 1)
-  assert.equal(nearMid.x, Math.round(48 + 1184 / 2 - 400))
-  assert.equal(nearMid.y, midCam.y)
-
-  const aboveCam = { x: -800, y: 900, zoom: 1 }
-  const nearTop = focusNearestMaterialCamera(tallPaperBox, 1280, 800, aboveCam, insets)
-  assert.equal(nearTop.y, Math.round(108 + 20 - 60))
-
-  const belowCam = { x: -800, y: -14000, zoom: 1 }
-  const nearBottom = focusNearestMaterialCamera(tallPaperBox, 1280, 800, belowCam, insets)
-  assert.equal(nearBottom.y, Math.round(800 - 160 - 20 - (60 + 9000)))
-
-  const shortPaperCam = focusNearestMaterialCamera({ x: 60, y: 60, width: 680, height: 300 }, 1280, 800, midCam, insets)
-  assert.deepEqual(shortPaperCam, focusWorldPoint(400, 210, 1280, 800, 1, insets))
-
   // buildSummonPrompt includes normalized rect coordinates for region highlights
   const summonPrompt = buildSummonPrompt(record, [regionMark.id])
   assert.match(summonPrompt, /region highlight on M1 \(paper\.pdf\), p\.1 \[x=25%-75%, y=30%-70%\]/)
@@ -678,7 +606,7 @@ test('in-place anchor annotations, unrolled PDF geometry, readable top focus, an
   assert.equal(shouldRenderPdfTextLayer(0.35, true), true)
   assert.equal(shouldRenderPdfTextLayer(0.5, false), true)
 
-  // Distance-based PDF LOD, lazy single-page TextLayer, and bounded dot-grid step
+  // Distance-based PDF LOD and lazy single-page TextLayer
   assert.equal(shouldRenderPdfBitmap(200, false), false)
   assert.equal(shouldRenderPdfBitmap(279, false), false)
   assert.equal(shouldRenderPdfBitmap(280, false), true)
@@ -690,18 +618,6 @@ test('in-place anchor annotations, unrolled PDF geometry, readable top focus, an
   assert.equal(shouldMountPdfTextLayer(300, true, false), true)
   assert.equal(shouldMountPdfTextLayer(150, false, true), true)
   assert.equal(shouldMountPdfTextLayer(Number.NaN, true, false), false)
-
-  assert.equal(gridStepForZoom(1), 24)
-  assert.equal(gridStepForZoom(0.1), 19.2)
-  assert.equal(gridStepForZoom(2.5), 30)
-  assert.equal(gridStepForZoom(Number.NaN), 24)
-  assert.equal(gridStepForZoom(-1), 24)
-
-  assert.equal(snapToDevicePixel(10.26, 2), 10.5)
-  assert.equal(snapToDevicePixel(10.24, 2), 10)
-  assert.equal(snapToDevicePixel(10.6, 1), 11)
-  assert.equal(snapToDevicePixel(Number.NaN, 2), 0)
-  assert.equal(snapToDevicePixel(10.6, 0), 11)
 
   // Capped PDF canvas dimensions & hysteresis visibility
   assert.equal(PDF_MAX_CANVAS_AXIS, 8192)
@@ -1660,7 +1576,7 @@ test('inline annotation presentation resolves fan-out, chains, diamonds, fallbac
   )
   boxMap.set(h.id, { x: h.layout.x, y: h.layout.y, width: 320, height: 140 })
   boxMap.set(g.id, { x: g.layout.x, y: g.layout.y, width: 320, height: 140 })
-  const edges = buildReplyEdges(record.annotations, boxMap, null, true, null, state.effectivelyInlinedIds)
+  const edges = buildReplyEdges(record.annotations, boxMap, null, true, state.effectivelyInlinedIds)
   assert.equal(edges.some((e) => e.key.includes(h.id) || e.key.includes(g.id)), false)
 
   const lin = lineageOf(h.id, record.annotations)

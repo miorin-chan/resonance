@@ -8,16 +8,10 @@ import {
   type Anchor, type Annotation, type AnnotationInput, type AnnotationLayout, type MaterialLayout,
   type MaterialSummary,
 } from './contract.js'
+import type { Box } from '@miorin/spatial-canvas'
 import { anchorWorldRect, type MaterialAnchorGeometry } from './geometry.js'
 import { resolveInlinePresentation, type InlinePresentationState } from './inline.js'
 import type { WorkbenchRecord } from './schema.js'
-
-export interface Box {
-  readonly x: number
-  readonly y: number
-  readonly width: number
-  readonly height: number
-}
 
 const DEFAULT_GAP = 28
 const CJK_OR_FULLWIDTH_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFE30-\uFE6F\uFF00-\uFFEF\u3000-\u303F]/
