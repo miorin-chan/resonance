@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.5 — 2026-12-29
 
 - Build the canvas camera, dot grid, and edges on `@miorin/spatial-canvas`.
-  Import `Box`, `Camera`, the camera and edge geometry, `EdgesLayer`, and `useCounterScaleRef` from there;
-  `focusNearestMaterialCamera` is now `focusNearestCamera`, and `--rc-zoom` is now `--canvas-zoom`.
+  This package no longer exports `Box`, `Camera`, the camera and edge geometry, `EdgesLayer`,
+  or `useCounterScaleRef`, so import them from there; `focusNearestMaterialCamera` is now `focusNearestCamera`,
+  and `--rc-zoom` is now `--canvas-zoom`.
+- Apply hover styles only on devices that can hover, so a tap on a touch screen no longer leaves them on.
+- Keep the default status dot round under smooth-corner themes.
 
 ## 0.1.4 — 2026-12-28
 
