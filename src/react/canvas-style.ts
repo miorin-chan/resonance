@@ -343,8 +343,10 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   transition: opacity 0.14s ease;
 }
 
-.dsh-resonance-canvas .rc-reader-header:hover .rc-reader-grip {
-  opacity: 0.9;
+@media (hover: hover) {
+  .dsh-resonance-canvas .rc-reader-header:hover .rc-reader-grip {
+    opacity: 0.9;
+  }
 }
 
 .dsh-resonance-canvas .rc-reader-title {
@@ -367,9 +369,14 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   transition: opacity 0.14s ease;
 }
 
-.dsh-resonance-canvas .rc-reader-frame:hover .rc-reader-actions,
 .dsh-resonance-canvas .rc-reader-frame:focus-within .rc-reader-actions {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .dsh-resonance-canvas .rc-reader-frame:hover .rc-reader-actions {
+    opacity: 1;
+  }
 }
 
 .dsh-resonance-canvas .rc-reader-body {
@@ -1117,13 +1124,16 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   pointer-events: none;
 }
 
-.dsh-resonance-canvas .rc-annotation-node:hover .rc-annotation-resize,
 .dsh-resonance-canvas .rc-annotation-node[data-focused='true'] .rc-annotation-resize,
 .dsh-resonance-canvas .rc-annotation-node[data-selected='true'] .rc-annotation-resize {
   opacity: 0.72;
 }
 
 @media (hover: hover) {
+  .dsh-resonance-canvas .rc-annotation-node:hover .rc-annotation-resize {
+    opacity: 0.72;
+  }
+
   .dsh-resonance-canvas .rc-annotation-resize:hover {
     color: var(--dsw-alias-state-business-primary);
     opacity: 1;
@@ -1355,10 +1365,16 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   transition: transform 0.14s ease;
 }
 
-.dsh-resonance-canvas .rc-source-jump-btn:hover,
 .dsh-resonance-canvas .rc-source-jump-btn:focus-visible {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-state-business-primary);
+}
+
+@media (hover: hover) {
+  .dsh-resonance-canvas .rc-source-jump-btn:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-state-business-primary);
+  }
 }
 
 .dsh-resonance-canvas .rc-source-jump-btn:focus-visible {
@@ -1366,9 +1382,14 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   outline-offset: 1px;
 }
 
-.dsh-resonance-canvas .rc-source-jump-btn:hover .rc-source-jump-icon,
 .dsh-resonance-canvas .rc-source-jump-btn:focus-visible .rc-source-jump-icon {
   transform: translate(0.75px, -0.75px);
+}
+
+@media (hover: hover) {
+  .dsh-resonance-canvas .rc-source-jump-btn:hover .rc-source-jump-icon {
+    transform: translate(0.75px, -0.75px);
+  }
 }
 
 @keyframes rc-source-pulse {
@@ -1388,7 +1409,6 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
     transition: none;
   }
 
-  .dsh-resonance-canvas .rc-source-jump-btn:hover .rc-source-jump-icon,
   .dsh-resonance-canvas .rc-source-jump-btn:focus-visible .rc-source-jump-icon {
     transform: none;
   }
@@ -1399,6 +1419,12 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   .dsh-resonance-canvas .rc-highlight-rect[data-pulse='true'],
   .dsh-resonance-canvas .rc-inline-item[data-pulsed='true'] {
     animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) and (hover: hover) {
+  .dsh-resonance-canvas .rc-source-jump-btn:hover .rc-source-jump-icon {
+    transform: none;
   }
 }
 
@@ -1415,9 +1441,12 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   .dsh-resonance-canvas .rc-node-actions {
     opacity: 0;
   }
+
+  .dsh-resonance-canvas .rc-annotation-node:hover .rc-node-actions {
+    opacity: 1;
+  }
 }
 
-.dsh-resonance-canvas .rc-annotation-node:hover .rc-node-actions,
 .dsh-resonance-canvas .rc-annotation-node:focus-within .rc-node-actions,
 .dsh-resonance-canvas .rc-annotation-node[data-focused='true'] .rc-node-actions,
 .dsh-resonance-canvas .rc-annotation-node[data-selected='true'] .rc-node-actions {
@@ -1665,9 +1694,12 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   .dsh-resonance-canvas .rc-inline-actions {
     opacity: 0;
   }
+
+  .dsh-resonance-canvas .rc-inline-item:hover .rc-inline-actions {
+    opacity: 1;
+  }
 }
 
-.dsh-resonance-canvas .rc-inline-item:hover .rc-inline-actions,
 .dsh-resonance-canvas .rc-inline-item:focus-within .rc-inline-actions,
 .dsh-resonance-canvas .rc-inline-item[data-focused='true'] .rc-inline-actions,
 .dsh-resonance-canvas .rc-inline-item[data-selected='true'] .rc-inline-actions {
@@ -2636,9 +2668,14 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   opacity: 0.55;
 }
 
-.dsh-resonance-canvas .rc-index-row:hover .rc-index-popout-btn,
 .dsh-resonance-canvas .rc-index-row:focus-within .rc-index-popout-btn {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .dsh-resonance-canvas .rc-index-row:hover .rc-index-popout-btn {
+    opacity: 1;
+  }
 }
 
 .dsh-resonance-canvas .rc-index-empty {
