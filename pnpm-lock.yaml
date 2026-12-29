@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@miorin/spatial-canvas':
-        specifier: link:../spatial-canvas
-        version: link:../spatial-canvas
+        specifier: 0.1.0
+        version: 0.1.0(react@19.3.1)
       pdfjs-dist:
         specifier: 6.3.289
         version: 6.3.289
@@ -198,6 +198,15 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@miorin/spatial-canvas@0.1.0':
+    resolution: {integrity: sha512-ML0vhd529rkDyfLG1G3XfFrrqnAZKkiwHAgsZCmJqWftjm9IydM5ecPaRUoyg3FXjyzb6hareKxt557QcnuG7Q==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      react: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@napi-rs/canvas-android-arm64@1.2.0':
     resolution: {integrity: sha512-Ya2Db4BrwM5WnQtdmA2iOw5O2yZ9vcd5fuX9GjlkQ3k87iWzDUxnijVz11IJrF8c+xBxUHzEgENXmA1yPdnZ2g==}
@@ -398,6 +407,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.28.2':
     optional: true
+
+  '@miorin/spatial-canvas@0.1.0(react@19.3.1)':
+    optionalDependencies:
+      react: 19.3.1
 
   '@napi-rs/canvas-android-arm64@1.2.0':
     optional: true
