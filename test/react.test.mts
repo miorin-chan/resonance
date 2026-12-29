@@ -86,6 +86,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.equal(canvasSrc.includes('querySelectorAll'), false, 'Camera frames must not querySelectorAll inside .rc-world')
   assert.equal(canvasSrc.includes('<style>{canvasStyles}</style>'), false, 'Canvas styles must be injected once instead of remounting an inline <style>')
   assert.match(canvasSrc, /handleHoverAnnotation[\s\S]*?cameraMovingRef\.current/, 'Canvas must suppress hover lineage updates during camera motion')
+  assert.match(canvasSrc, /if \(!ready [^\n]*gestureRef\.current[^\n]*isPanning\(\)[^\n]*\) return\n\s*const attempts/, 'Cards must not move clear of a reader while a pointer drags a card or the canvas')
 
   for (const panel of ['ReaderToolbar.tsx', 'SelectionBar.tsx', 'AnnotationIndex.tsx', 'MaterialsBackupPanel.tsx']) {
     const src = readFileSync(resolve(import.meta.dirname, '../src/react', panel), 'utf8')
