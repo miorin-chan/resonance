@@ -696,7 +696,17 @@ function useWorkbenchWatch(api: WorkbenchApi, activityStore: ActivityStore) {
     }))
     void connect()
 
+    // Browsers keep a page for the Back button, and its connection with it. They have only a few for each server.
+    const leave = () => controller.abort()
+    const comeBack = ({ persisted }: PageTransitionEvent) => {
+      if (persisted) setAttempt((n) => n + 1)
+    }
+    window.addEventListener('pagehide', leave)
+    window.addEventListener('pageshow', comeBack)
+
     return () => {
+      window.removeEventListener('pagehide', leave)
+      window.removeEventListener('pageshow', comeBack)
       window.clearTimeout(timer)
       controller.abort()
     }

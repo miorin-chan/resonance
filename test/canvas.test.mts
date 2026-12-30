@@ -191,6 +191,20 @@ test('a lost connection comes back by itself, and a refusal waits for people', a
   assert.deepEqual([attempts, banner().connection.kind], [11, 'live'])
 })
 
+test('a page that waits behind the Back button lets go of its connection, and takes it up when people come back', async () => {
+  const signals: AbortSignal[] = []
+  const { draw, page } = await openCanvas(async function* (signal) { signals.push(signal); yield snapshot(note); await new Promise(() => {}) })
+  const after = async (type: string, persisted: boolean) => {
+    page.dispatchEvent(Object.assign(new Event(type), { persisted }))
+    draw()
+    await settle()
+    return [signals.map(({ aborted }) => aborted), all(draw(), (props) => 'onRetryConnection' in props)[0]!.connection.kind]
+  }
+  assert.deepEqual(await after('pageshow', false), [[false], 'live'], 'every page shows once')
+  assert.deepEqual(await after('pagehide', true), [[true], 'live'])
+  assert.deepEqual(await after('pageshow', true), [[true, false], 'live'])
+})
+
 test('people see at once what the model does, before anything changes on the canvas', async () => {
   const id = 'c56a4180-65aa-42ec-a945-5fd21dec0538'
   const { draw } = await openCanvas(async function* () {
