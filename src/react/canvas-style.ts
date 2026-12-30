@@ -966,6 +966,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
 
 .dsh-resonance-canvas .rc-region-capture {
   cursor: crosshair;
+  z-index: 4;
   user-select: none;
 }
 

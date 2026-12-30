@@ -140,6 +140,10 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
     '.rc-node-header', '.rc-article-head', '.rc-reader-header', "[role='separator']",
     '.rc-annotation-node :is(a, button):not(.rc-node-editor *)', '.rc-markdown-surface-content :is(a, button)',
   ]) assert.ok(far.includes(part), `From afar, ${part} leaves fingers to the canvas`)
+  assert.ok(
+    zIndexOf('.dsh-resonance-canvas .rc-region-capture') > zIndexOf('.dsh-resonance-canvas .rc-highlights-overlay'),
+    'A region can start on a highlight',
+  )
   const worldZ = zIndexOf('.dsh-resonance-canvas .rc-world')
   const edgesZ = zIndexOf('.dsh-resonance-canvas .rc-edges-layer')
   const hudZ = zIndexOf('.dsh-resonance-canvas .rc-hud-bar')
