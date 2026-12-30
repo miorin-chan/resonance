@@ -1,87 +1,18 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
 import test from 'node:test'
-import { build } from 'esbuild'
 
 import { createTranslator, type Mutation } from '../dist/core/index.js'
+import { all, bundle, classed, openPage, type El } from './live-react.mts'
 
-/** React for one component: its hooks remember, and its effects run when their inputs change. The components inside it are not rendered. */
-const REACT = `
-  let cells, at, effects, dirty
-  const cell = (make) => cells[at++] ??= make()
-  const renewed = (memo, deps) => { const same = deps && memo.deps?.every((dep, i) => Object.is(dep, deps[i])); memo.deps = deps; return !same }
-  export const mount = (component, props, attach = () => {}) => {
-    const own = []
-    return () => {
-      for (;;) {
-        cells = own; at = 0; effects = []; dirty = false
-        const tree = component(props)
-        attach(tree)
-        for (const run of effects) run()
-        if (!dirty) return tree
-      }
-    }
-  }
-  export const useRef = (current) => cell(() => ({ current }))
-  export const useState = (init) => {
-    const state = cell(() => ({ value: typeof init === 'function' ? init() : init }))
-    return [state.value, state.set ??= (next) => {
-      const value = typeof next === 'function' ? next(state.value) : next
-      if (!Object.is(value, state.value)) { state.value = value; dirty = true }
-    }]
-  }
-  export const useMemo = (make, deps) => { const memo = cell(() => ({})); if (renewed(memo, deps)) memo.value = make(); return memo.value }
-  export const useCallback = (fn, deps) => useMemo(() => fn, deps)
-  export const useEffect = (run, deps) => { const memo = cell(() => ({})); if (renewed(memo, deps)) effects.push(() => { memo.stop?.(); memo.stop = run() }) }
-  export const useLayoutEffect = useEffect
-  export const useContext = (context) => context.value
-  export const useSyncExternalStore = (_subscribe, read) => read()
-  export const useId = () => 'id'
-  export const createContext = (value) => ({ value })
-  export const memo = (component) => component
-  export const startTransition = (run) => run()
-  export const cloneElement = (element) => element
-`
-const JSX = 'export const jsx = (type, props) => ({ type, props }); export const jsxs = jsx; export const Fragment = "fragment"'
+const bundled = bundle(`export { AnnotationNode, FINGER_HANDLES } from './AnnotationNode.tsx'
+  export { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer } from './ReaderFrame.tsx'
+  export { ReaderToolbar } from './ReaderToolbar.tsx'; export { ResonanceCanvas } from './ResonanceCanvas.tsx'`)
 
-const bundled = build({
-  stdin: {
-    contents: `export { AnnotationNode, FINGER_HANDLES } from './AnnotationNode.tsx'; export { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer } from './ReaderFrame.tsx'
-      export { ReaderToolbar } from './ReaderToolbar.tsx'; export { ResonanceCanvas } from './ResonanceCanvas.tsx'; export { mount } from 'react'`,
-    resolveDir: resolve(import.meta.dirname, '../src/react'),
-  },
-  bundle: true, format: 'esm', platform: 'neutral', write: false,
-  plugins: [{
-    name: 'live-react',
-    setup(b) {
-      b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, ({ path }) => ({ path, namespace: 'live-react' }))
-      b.onLoad({ filter: /.*/, namespace: 'live-react' }, ({ path }) => ({ contents: path === 'react' ? REACT : JSX }))
-      // Parts of the reader that are nobody's business but its own, and this test's.
-      b.onLoad({ filter: /ReaderFrame\.tsx$/ }, async ({ path }) => ({ contents: `${await readFile(path, 'utf8')}\nexport { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer }`, loader: 'tsx' }))
-    },
-  }],
-}).then(({ outputFiles }) => import(`data:text/javascript;base64,${Buffer.from(outputFiles[0]!.text).toString('base64')}`))
-
-interface El { readonly type: unknown; readonly props: Record<string, any> }
-const all = (node: any, found: (props: El['props']) => boolean): El['props'][] => (Array.isArray(node) ? node.flatMap((child) => all(child, found))
-  : node?.props ? [...(found(node.props) ? [node.props] : []), ...all(node.props.children, found)] : [])
-const classed = (name: string) => (props: El['props']) => props.className === name
 /** Whether an element matches a selector that is made of classes and attributes. */
 const matches = (props: El['props'], selector: string) => selector.match(/\.[\w-]+|\[[^\]]+\]/g)!.every((one) => {
   const [, attribute, value] = one.match(/^\[([\w-]+)(?:="(.*)")?\]$/) ?? []
   return attribute ? props[attribute] !== undefined && (value === undefined || String(props[attribute]) === value) : one === `.${props.className}`
 })
-
-const openPage = () => {
-  const page = Object.assign(new EventTarget(), {
-    setTimeout, clearTimeout, requestAnimationFrame: (run: () => void) => { run(); return 0 }, cancelAnimationFrame() {},
-  })
-  return Object.assign(globalThis, {
-    window: page, ResizeObserver: class { observe() {} disconnect() {} }, getComputedStyle: () => ({ overflowX: 'auto', overflowY: 'auto' }),
-    CSS: { supports: () => true },
-  }).window
-}
 
 /** What a pointer lands on: the names that the canvas looks for around it, what the part itself does with the event, and a box that scrolls. */
 interface Spot { readonly in: readonly string[]; readonly on?: (event: any) => void; readonly stops?: boolean; readonly box?: object }
@@ -92,12 +23,12 @@ async function openCanvas() {
   const { FINGER_HANDLES, ResonanceCanvas, mount } = await bundled
   const page = openPage()
   const viewport = Object.assign(new EventTarget(), {
-    clientWidth: 0, clientHeight: 0, contains: () => true, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    clientWidth: 0, clientHeight: 0, contains: (el: unknown) => el !== null, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }),
     ownerDocument: Object.assign(new EventTarget(), { getSelection: () => selection }),
   })
   let selection: object | null = null
   const attributes = new Set<string>()
-  const section = { dataset: {}, toggleAttribute: (name: string, on: boolean) => { attributes[on ? 'add' : 'delete'](name) } }
+  const section = { ownerDocument: {}, dataset: {}, contains: () => true, toggleAttribute: (name: string, on: boolean) => { attributes[on ? 'add' : 'delete'](name) } }
   const sent: Mutation[] = []
   const material = {
     id: 'm1', code: 'M1', name: 'notes.md', format: 'markdown', mediaType: 'text/markdown', bytes: 8, presentation: 'expanded', articleAnnotationId: null,
@@ -111,11 +42,12 @@ async function openCanvas() {
   const draw = mount(ResonanceCanvas, {
     t: createTranslator('en'),
     api: {
+      input: { kind: 'host' },
       async *watch() { yield { kind: 'snapshot', snapshot: { materials: [material], annotations: [annotation], activity } }; await new Promise(() => {}) },
       mutate: async (operation: Mutation) => { sent.push(operation) },
     },
   }, (tree: unknown) => {
-    all(tree, classed('dsh-resonance-canvas'))[0]!.ref.current = section
+    all(tree, classed('resonance-canvas'))[0]!.ref.current = section
     all(tree, classed('rc-viewport'))[0]!.ref.current = viewport
   })
   const part = (found: (props: El['props']) => boolean) => all(draw(), found)[0]!
@@ -125,10 +57,10 @@ async function openCanvas() {
 
   /** Goes through the page as in a browser: the gestures of the canvas, the viewport, the part itself, and the viewport again. Tells whether nothing stopped it. */
   const send = (type: 'PointerDown' | 'MouseDown' | 'Click', fields: object, { in: names, on, stops, box }: Spot) => {
-    const native = Object.assign(new Event(type.toLowerCase(), { cancelable: true }), fields)
-    page.dispatchEvent(native)
-    let [through, prevented] = [!native.cancelBubble, native.defaultPrevented]
     const target = Object.assign(box ?? {}, { closest: (selector: string) => (names.some((name) => `, ${selector}, `.includes(`, ${name}, `)) ? target : null) })
+    const native = Object.assign(new Event(type.toLowerCase(), { cancelable: true }), fields)
+    page.dispatchEvent(Object.defineProperty(native, 'target', { value: target }))
+    let [through, prevented] = [!native.cancelBubble, native.defaultPrevented]
     const event = { ...fields, target, currentTarget: viewport, preventDefault() { prevented = true }, stopPropagation() { through = false } }
     if (through) view()[`on${type}Capture`](event)
     if (through) on?.(event)
@@ -259,6 +191,15 @@ test('a second finger drops what the first one drags', async () => {
   canvas.up(2)
   canvas.up(1)
   assert.deepEqual([canvas.sent, canvas.camera().at(-1)], [[], 0.5])
+})
+
+test('fingers on a picture that is open above the canvas leave the canvas alone', async () => {
+  const { camera, down, move } = await openCanvas()
+  const [before, picture] = [camera(), { in: ['dialog'] }]
+  assert.deepEqual([down(1, 100, 100, picture), down(2, 200, 100, picture)], [true, true])
+  move(1, 100, 300)
+  move(2, 500, 300)
+  assert.deepEqual(camera(), before)
 })
 
 test('from afar titles are there for a mouse only, and a finger scrolls nothing', async () => {
@@ -517,9 +458,9 @@ test('the words of a page stay when a finger lifts, because Safari may select th
   assert.equal(page().enableTextLayer, false)
 })
 
-test('a paper that cannot be opened says so', async () => {
+test('a paper that cannot be opened says why', async () => {
   const { draw } = await openPaper(new Error('Invalid PDF structure.'))
-  assert.equal(draw().props.children, 'Could not open material.')
+  assert.equal(draw().props.children, 'Could not open material. (Invalid PDF structure.)')
 })
 
 test('a search finds words on every page, also where a stream cannot be iterated', async () => {

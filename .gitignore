@@ -47,6 +47,8 @@ scratch/
 
 dist/
 *.tgz
+# Canvases that the example leaves in its folder
+.resonance/
 
 # Uncommitted local instruction overrides
 /AGENTS.local.md

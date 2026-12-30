@@ -19,7 +19,7 @@ export const ModelFocusNode = memo(function ModelFocusNode({
   readonly fallbackAnnotationIds?: readonly string[]
   t: Translate
 }) {
-  const { IconThinkOutlineRegular, StateDot, TextShimmer } = useResonancePrimitives()
+  const { ThinkIcon, StateDot, TextShimmer } = useResonancePrimitives()
   const lastAnchorRef = useRef<{ readonly runId: string; readonly box: Box } | null>(null)
   const pillRef = useCounterScaleRef<HTMLDivElement>()
   const { run, focus } = useActivityFocus(activityStore)
@@ -155,7 +155,6 @@ const ActivityDrawerReasoning = memo(function ActivityDrawerReasoning({
           streaming={running}
           labels={labels}
           variant="compact"
-          omitHtml
         />
       </div>
     </div>
@@ -174,8 +173,8 @@ export const ActivityDrawer = memo(function ActivityDrawer({
   t: Translate
 }) {
   const {
-    Button, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular,
-    IconCloseOutlineRegular, IconStopFillRegular, IconThinkOutlineRegular, StateDot, TextShimmer,
+    Button, ChevronDownIcon, ChevronUpIcon,
+    CloseIcon, StopIcon, ThinkIcon, StateDot, TextShimmer,
   } = useResonancePrimitives()
   const [expanded, setExpanded] = useState(false)
   const [stopBusy, setStopBusy] = useState(false)
@@ -248,14 +247,14 @@ export const ActivityDrawer = memo(function ActivityDrawer({
               onClick={() => setExpanded((v) => !v)}
               aria-expanded={expanded}
             >
-              <IconThinkOutlineRegular size={14} />
+              <ThinkIcon size={14} />
               <span>{t('activityDrawer')}</span>
-              {expanded ? <IconChevronDownOutlineRegular size={14} /> : <IconChevronUpOutlineRegular size={14} />}
+              {expanded ? <ChevronDownIcon size={14} /> : <ChevronUpIcon size={14} />}
             </Button>
           )}
           {running ? (
             <Button variant="outline" size="sm" disabled={stopBusy} onClick={() => void handleStop()}>
-              <IconStopFillRegular size={14} />
+              <StopIcon size={14} />
               <span>{t('stop')}</span>
             </Button>
           ) : (
@@ -266,7 +265,7 @@ export const ActivityDrawer = memo(function ActivityDrawer({
                 </Button>
               )}
               <button type="button" className="rc-icon-btn" aria-label={t('dismiss')} onClick={() => onDismiss(run.id)}>
-                <IconCloseOutlineRegular size={14} />
+                <CloseIcon size={14} />
               </button>
             </>
           )}

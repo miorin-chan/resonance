@@ -1,18 +1,18 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, DOMAttributes, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import {
   boxIntersectsRect, boxVisibleInViewport, fitBoundsCamera, focusTopReadableCamera, screenToWorld, visibleWorldRect,
   type Box, type Camera, type ViewportInsets,
 } from '@miorin/spatial-canvas'
 import {
-  EdgesLayer, isOnSelectionHandle, TOUCH_SLOP, useSpatialCamera, ZoomRegistryContext, type BoxOverrides, type DrawEdges,
+  EdgesLayer, isOnCanvas, isOnSelectionHandle, TOUCH_SLOP, useSpatialCamera, ZoomRegistryContext, type BoxOverrides, type DrawEdges,
 } from '@miorin/spatial-canvas/react'
 import {
-  activeAnnotationVersionOf, ANNOTATION_MAX_SIZE, ANNOTATION_MIN_SIZE, annotationVersionsOf,
+  activeAnnotationVersionOf, ANNOTATION_MAX_SIZE, ANNOTATION_MIN_SIZE, annotationVersionsOf, BYTE_LIMIT,
   hiddenExpandedArticleAnnotationIds, isInPlaceAnchorAnnotation,
   READER_MAX_SIZE, READER_MIN_SIZE, sameAnchor, sameAnnotation, sameMaterialSummary,
   type Anchor, type Annotation, type AnnotationInput, type AnnotationPresentation,
-  type MaterialPresentation, type MaterialSummary, type Mutation, type WorkbenchApi,
+  type MaterialPresentation, type MaterialSummary, type Mutation, type Submission, type WorkbenchApi,
 } from '../core/contract.js'
 import {
   anchorWorldRect, buildReplyEdges, descendantIdsOf, findUpstreamMaterialAnchorAnnotation, lineageOf,
@@ -23,6 +23,7 @@ import {
   annotationWidthOf, computeTidyLayout, estimateAnnotationHeight, resolveReaderOverlaps, snapAnnotationWidth,
   type TidyLayoutPlan,
 } from '../core/layout.js'
+import { classifyWorkbenchError, WorkbenchError } from '../core/errors.js'
 import { formatInputError, formatWorkbenchError, type Translate } from '../core/format.js'
 import type { WorkbenchKey } from '../core/labels.js'
 import {
@@ -35,11 +36,13 @@ import {
   type ReplyOptionSummary, type ReplyTargetSummary, type ResolvedSourceTarget,
 } from './AnnotationNode.js'
 import { ensureCanvasStyles } from './canvas-style.js'
-import { MaterialsBackupPanel } from './MaterialsBackupPanel.js'
+import { Composer } from './Composer.js'
+import { backupsApply, MaterialsBackupPanel } from './MaterialsBackupPanel.js'
 import { ReaderFrame, type ReaderFocusRequest } from './ReaderFrame.js'
 import { ReaderToolbar, type ReaderToolbarState } from './ReaderToolbar.js'
 import { ActivityDrawer, ModelFocusNode } from './ResonanceOverlay.js'
 import { SelectionBar } from './SelectionBar.js'
+import type { ResonanceStyle } from './theme.js'
 import {
   createActivityStore, useActivityFocus, useCanvasActivityMeta, useInputError, type ActivityStore,
 } from './activity-store.js'
@@ -121,12 +124,20 @@ function sameToolbarState(a: ReaderToolbarState | undefined, b: ReaderToolbarSta
   }
 }
 
+/**
+ * `api`, `t` and `primitives` have to stay the same objects from one render to the next.
+ * To show another canvas in the same place, give each a `key` of its own.
+ */
 export interface ResonanceCanvasProps {
+  /** Under this name, the page remembers the part of the canvas that people last looked at, until it is reloaded. */
   readonly sessionId?: string
   readonly api: WorkbenchApi
+  /** `createTranslator` makes one for eight languages. */
   t: Translate
+  /** Components of the host in place of the plain ones that the canvas brings. */
   readonly primitives?: Partial<ResonancePrimitives>
-  readonly composerOverlay?: boolean
+  /** The place of the canvas in the layout, and its theme. The canvas fills its container, which needs a height. */
+  readonly style?: ResonanceStyle
 }
 
 interface SessionViewState {
@@ -135,7 +146,7 @@ interface SessionViewState {
   dismissedRunId: string | null
 }
 
-const COMPOSER_HINT_KEY = 'dsh-resonance:composer-hint-dismissed'
+const COMPOSER_HINT_KEY = 'resonance:composer-hint-dismissed'
 let composerHintFallback = false
 
 function readComposerHintDismissed(): boolean {
@@ -294,7 +305,7 @@ function resolveMaterialJumpMark(
 
 const CANVAS_ITEMS = '.rc-reader-frame, .rc-annotation-node, .rc-inline-composer'
 const CANVAS_OVERLAYS = '.rc-hud-cluster, .rc-viewport-dock, .rc-reader-toolbar-dock, .rc-index-panel, .rc-selection-dock,'
-  + ' .rc-activity-drawer, .rc-composer-hint, .rc-banner'
+  + ' .rc-activity-drawer, .rc-composer-hint, .rc-composer, .rc-banner'
 /** Where a finger has something else to drag than the canvas. */
 const FINGER_CONTROLS = `.rc-region-capture, .rc-reader-header, .rc-reader-resize, ${FINGER_HANDLES}, ${CANVAS_OVERLAYS}`
 /** What is no handle in a title: its buttons, and what lies between them. */
@@ -359,7 +370,7 @@ const FocusActiveButton = memo(function FocusActiveButton({
   readonly updateCamera: (next: Camera, mode?: 'immediate' | 'interactive') => void
   readonly t: Translate
 }) {
-  const { IconGoalOutlineRegular, Tooltip } = useResonancePrimitives()
+  const { TargetIcon, Tooltip } = useResonancePrimitives()
   const { run, focus } = useActivityFocus(activityStore)
 
   const activeFocusBoxes = useMemo(() => {
@@ -417,9 +428,9 @@ const FocusActiveButton = memo(function FocusActiveButton({
 
   if (activeFocusBoxes.length === 0) return null
   return (
-    <Tooltip label={t('focusActive')} portal>
+    <Tooltip label={t('focusActive')}>
       <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('focusActive')} onClick={focusActive}>
-        <IconGoalOutlineRegular size={14} />
+        <TargetIcon size={14} />
       </button>
     </Tooltip>
   )
@@ -446,11 +457,11 @@ const BannerStack = memo(function BannerStack({
   readonly onUndo: () => Promise<void>
   readonly onDismissDeleteToast: () => void
   readonly onRetryConnection: () => void
-  readonly onRetryInput: () => void
+  readonly onRetryInput: (() => Promise<void>) | undefined
   readonly onDismissMutationError: () => void
   readonly t: Translate
 }) {
-  const { Button, IconCloseOutlineRegular } = useResonancePrimitives()
+  const { Button, CloseIcon } = useResonancePrimitives()
   const inputError = useInputError(activityStore)
   if (connection.kind === 'live' && !inputError && !mutationError && !deleteToast) return null
   return (
@@ -462,7 +473,7 @@ const BannerStack = memo(function BannerStack({
             {t('undo')}
           </Button>
           <button type="button" className="rc-icon-btn" aria-label={t('dismiss')} onClick={onDismissDeleteToast}>
-            <IconCloseOutlineRegular size={14} />
+            <CloseIcon size={14} />
           </button>
         </div>
       )}
@@ -481,24 +492,23 @@ const BannerStack = memo(function BannerStack({
         </div>
       )}
 
-      {(inputError || mutationError) && (
+      {inputError && (
         <div className="rc-banner rc-banner-error" role="alert">
-          <span className="rc-error-text">
-            {inputError
-              ? formatInputError(inputError, t)
-              : mutationError
-                ? formatWorkbenchError(mutationError.error, mutationError.fallback, t)
-                : ''}
-          </span>
-          {inputError ? (
-            <Button variant="outline" size="sm" onClick={onRetryInput}>
+          <span className="rc-error-text">{formatInputError(inputError, t)}</span>
+          {onRetryInput && (
+            <Button variant="outline" size="sm" onClick={() => void onRetryInput()}>
               {t('retry')}
             </Button>
-          ) : (
-            <button type="button" className="rc-icon-btn" aria-label={t('dismiss')} onClick={onDismissMutationError}>
-              <IconCloseOutlineRegular size={14} />
-            </button>
           )}
+        </div>
+      )}
+
+      {mutationError && (
+        <div className="rc-banner rc-banner-error" role="alert">
+          <span className="rc-error-text">{formatWorkbenchError(mutationError.error, mutationError.fallback, t)}</span>
+          <button type="button" className="rc-icon-btn" aria-label={t('dismiss')} onClick={onDismissMutationError}>
+            <CloseIcon size={14} />
+          </button>
         </div>
       )}
     </div>
@@ -544,6 +554,11 @@ function TidyLayoutIcon() {
   )
 }
 
+/** Where a key was really pressed. Outside of a web component, its own fields look like the component itself. */
+function keyTargetOf(event: KeyboardEvent): EventTarget | null {
+  return event.composedPath()[0] ?? event.target
+}
+
 function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
   if (target.isContentEditable) return true
@@ -579,6 +594,10 @@ function computeMinAnnotationHeight(cardEl: HTMLElement | null): number {
   return Math.round(Math.min(ANNOTATION_MAX_SIZE.height, Math.max(ANNOTATION_MIN_SIZE.height, chromeHeight + gaps + minBody)))
 }
 
+/** How long a lost connection waits for the next try, which doubles each time up to half a minute. */
+const RECONNECT_FIRST_MS = 1000
+const RECONNECT_LAST_MS = 30_000
+
 function useWorkbenchWatch(api: WorkbenchApi, activityStore: ActivityStore) {
   const [connection, setConnection] = useState<Connection>({
     kind: 'loading',
@@ -591,29 +610,16 @@ function useWorkbenchWatch(api: WorkbenchApi, activityStore: ActivityStore) {
   useEffect(() => {
     const controller = new AbortController()
     const { signal } = controller
-    const fail = (error?: unknown) => {
-      if (!signal.aborted) {
-        setConnection((prev) => ({
-          kind: 'error',
-          hasSnapshot: prev.hasSnapshot,
-          materials: prev.materials,
-          annotations: prev.annotations,
-          error,
-        }))
-      }
-    }
+    let timer: number | undefined
+    let wait = RECONNECT_FIRST_MS
 
-    setConnection((prev) => ({
-      kind: 'loading',
-      hasSnapshot: prev.hasSnapshot,
-      materials: prev.materials,
-      annotations: prev.annotations,
-    }))
-    void (async () => {
+    const connect = async () => {
+      let error: unknown
       try {
         for await (const event of api.watch(signal)) {
           if (signal.aborted) return
           if (event.kind === 'snapshot') {
+            wait = RECONNECT_FIRST_MS
             activityStore.update(event.snapshot.activity, event.snapshot.inputError)
             setConnection({
               kind: 'live',
@@ -624,16 +630,38 @@ function useWorkbenchWatch(api: WorkbenchApi, activityStore: ActivityStore) {
           } else if (event.kind === 'session') {
             activityStore.update(event.activity, event.inputError)
           } else {
-            activityStore.applyReasoningDelta(event.runId, event.delta, event.focus)
+            activityStore.applyReasoningDelta(event.runId, event.delta)
           }
         }
-        fail()
-      } catch (error) {
-        fail(error)
+      } catch (reason) {
+        error = reason
       }
-    })()
+      if (signal.aborted) return
+      setConnection((prev) => ({
+        kind: 'error',
+        hasSnapshot: prev.hasSnapshot,
+        materials: prev.materials,
+        annotations: prev.annotations,
+        error,
+      }))
+      // A server that says why it refuses would say the same again.
+      if (classifyWorkbenchError(error)) return
+      timer = window.setTimeout(() => void connect(), wait)
+      wait = Math.min(wait * 2, RECONNECT_LAST_MS)
+    }
 
-    return () => controller.abort()
+    setConnection((prev) => ({
+      kind: 'loading',
+      hasSnapshot: prev.hasSnapshot,
+      materials: prev.materials,
+      annotations: prev.annotations,
+    }))
+    void connect()
+
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
   }, [api, activityStore, attempt])
 
   return { connection, retry: useCallback(() => setAttempt((n) => n + 1), []) }
@@ -680,16 +708,12 @@ export function ResonanceCanvas({
   api,
   t,
   primitives,
-  composerOverlay = true,
+  style,
 }: ResonanceCanvasProps) {
-  const inheritedPrimitives = useResonancePrimitives()
-  const mergedPrimitives = useMemo<ResonancePrimitives>(
-    () => (primitives ? { ...defaultResonancePrimitives, ...inheritedPrimitives, ...primitives } : inheritedPrimitives),
-    [inheritedPrimitives, primitives],
-  )
+  const mergedPrimitives = useMemo<ResonancePrimitives>(() => ({ ...defaultResonancePrimitives, ...primitives }), [primitives])
   const {
-    Button, IconCloseOutlineRegular, IconDeliverDocRegular, IconFullscreenOutlineRegular,
-    IconLayersOutlineRegular, IconListPenOutlineRegular, StateDot, Tooltip,
+    Button, CloseIcon, DocumentIcon, FullscreenIcon,
+    LayersIcon, NotesIcon, StateDot, Tooltip,
   } = mergedPrimitives
   const cachedView = sessionId ? sessionViewCache.get(sessionId) : undefined
   const activityStore = useMemo(() => createActivityStore(), [api])
@@ -744,6 +768,8 @@ export function ResonanceCanvas({
   const sectionRef = useRef<HTMLElement>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
   const spaceHeldRef = useRef(false)
+  /** Whether people last clicked or focused this canvas, and nothing else on the page. */
+  const isCurrentRef = useRef(true)
   const touchedRef = useRef(false)
   const fingerDraggedRef = useRef(false)
   const dropGestureRef = useRef(() => {})
@@ -751,8 +777,8 @@ export function ResonanceCanvas({
   const liveDomBoxOverridesRef = useRef(new Map<string, Box>())
   const getViewportInsets = useCallback((): ViewportInsets => {
     const el = sectionRef.current
-    const composerH = el ? parseFloat(getComputedStyle(el).getPropertyValue('--dsh-composer-height')) || 0 : 0
-    return { top: 68, right: 40, bottom: Math.round(composerH + 64), left: 40 }
+    const covered = el ? parseFloat(getComputedStyle(el).getPropertyValue('--rc-inset-bottom')) || 0 : 0
+    return { top: 68, right: 40, bottom: Math.round(covered + 64), left: 40 }
   }, [])
   const spatial = useSpatialCamera({
     initialCamera: cachedView?.camera,
@@ -770,9 +796,7 @@ export function ResonanceCanvas({
   } = spatial
   useEffect(() => subscribeCameraMoveStart(() => window.clearTimeout(hoverTimerRef.current)), [subscribeCameraMoveStart])
 
-  useLayoutEffect(() => {
-    ensureCanvasStyles(sectionRef.current?.ownerDocument)
-  }, [])
+  useLayoutEffect(() => ensureCanvasStyles(sectionRef.current!.ownerDocument), [])
   const didAutoFitRef = useRef(cachedView?.didAutoFit ?? false)
   const seenMaterialIdsRef = useRef<Set<string> | null>(null)
   const seenAnnotationIdsRef = useRef<Set<string> | null>(null)
@@ -838,6 +862,8 @@ export function ResonanceCanvas({
   backupBusyRef.current = backupBusy
   const [backupError, setBackupError] = useState<unknown>(null)
   const [composerHintDismissed, setComposerHintDismissed] = useState(readComposerHintDismissed)
+  const [attachedFiles, setAttachedFiles] = useState<readonly File[]>([])
+  const [dropping, setDropping] = useState(false)
   const [undoStack, setUndoStack] = useState<readonly UndoEntry[]>([])
   const [redoStack, setRedoStack] = useState<readonly UndoEntry[]>([])
   const undoStackRef = useRef(undoStack)
@@ -1581,12 +1607,21 @@ export function ResonanceCanvas({
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Shift' && !isEditableTarget(event.target)) {
-        setShiftHeld(true)
-      } else if (event.code === 'Space' && !isSpaceInteractiveTarget(event.target)) {
+      const canvas = sectionRef.current
+      if (!canvas) return
+      const target = keyTargetOf(event)
+      // The rest of the page has first call on its own keys.
+      if (event.defaultPrevented && !(target instanceof Node && canvas.contains(target))) return
+      const current = isCurrentRef.current
+      if (event.key === 'Shift' && !isEditableTarget(target)) {
+        if (current || canvas.matches(':hover')) setShiftHeld(true)
+      } else if (event.code === 'Space' && !isSpaceInteractiveTarget(target)) {
+        if (!current && !canvas.matches(':hover')) return
         event.preventDefault()
         setSpaceHeld(true)
-      } else if ((event.metaKey || event.ctrlKey) && !event.altKey && !isEditableTarget(event.target)) {
+      } else if (!current) {
+        return
+      } else if ((event.metaKey || event.ctrlKey) && !event.altKey && !isEditableTarget(target)) {
         const key = event.key.toLowerCase()
         if (key === 'z') {
           event.preventDefault()
@@ -1596,7 +1631,7 @@ export function ResonanceCanvas({
           event.preventDefault()
           void handleRedoRef.current()
         }
-      } else if (event.key === 'Escape' && !isEditableTarget(event.target)) {
+      } else if (event.key === 'Escape' && !isEditableTarget(target)) {
         setInlineComposer(null)
         setIndexOpen(false)
         setBackupPanelOpen(false)
@@ -1613,13 +1648,21 @@ export function ResonanceCanvas({
       setShiftHeld(false)
       setSpaceHeld(false)
     }
+    // React tells the canvas right after the window does, also from a dialog that it opens elsewhere in the page.
+    const onElsewhere = (event: Event) => {
+      if (!sectionRef.current?.contains(event.target as Node)) isCurrentRef.current = false
+    }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     window.addEventListener('blur', onBlur)
+    window.addEventListener('pointerdown', onElsewhere, true)
+    window.addEventListener('focusin', onElsewhere, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
+      window.removeEventListener('pointerdown', onElsewhere, true)
+      window.removeEventListener('focusin', onElsewhere, true)
     }
   }, [])
 
@@ -2186,7 +2229,7 @@ export function ResonanceCanvas({
     fingerDraggedRef.current = false
     sectionRef.current?.toggleAttribute('data-mouse', !touchedRef.current)
     const target = event.target as HTMLElement
-    if (!touchedRef.current || !event.currentTarget.contains(target)) return
+    if (!touchedRef.current || !isOnCanvas(event.currentTarget, target)) return
     const holdsFinger = target.closest(FINGER_CONTROLS) && !target.closest(TITLE_BUTTONS)
     if (isOnSelectionHandle(event, event.currentTarget.ownerDocument, cameraRef.current.zoom)) {
       // Safari moves the end of the selection with this finger, so no title or edge under it may move as well.
@@ -2658,9 +2701,28 @@ export function ResonanceCanvas({
 
   const handleDismissDeleteToast = useCallback(() => setDeleteToast(null), [])
 
-  const handleRetryInput = useCallback(() => {
-    void runMutationRef.current({ kind: 'retryInput' })
-  }, [])
+  const handleRetryInput = useMemo(() => {
+    const { input } = api
+    return input.kind === 'host' ? async () => {
+      setMutationError(null)
+      try {
+        await input.retry()
+      } catch (error) {
+        setMutationError({ error, fallback: 'saveMaterialsError' })
+      }
+    } : undefined
+  }, [api])
+
+  const handleSubmit = useMemo(() => {
+    const { input } = api
+    return input.kind === 'canvas' ? (submission: Submission) => input.submit(submission) : undefined
+  }, [api])
+  const handleReplaceMaterial = useCallback(async (materialId: string, file: File) => {
+    if (file.size > BYTE_LIMIT) throw new WorkbenchError('file-too-large')
+    await api.replaceMaterial(materialId, file)
+  }, [api])
+  const readMaterial = useCallback<WorkbenchApi['readMaterial']>((materialId, signal) => api.readMaterial(materialId, signal), [api])
+  const readPdfAsset = useCallback<WorkbenchApi['readPdfAsset']>((kind, name, signal) => api.readPdfAsset(kind, name, signal), [api])
 
   const handleDismissMutationError = useCallback(() => setMutationError(null), [])
 
@@ -3098,7 +3160,8 @@ export function ResonanceCanvas({
   const running = activityMeta.run.kind === 'running'
   const isEmpty = ready && materials.length === 0 && annotations.length === 0
   const activityVisible = activityMeta.run.kind !== 'idle' && (running || dismissedRunId !== activityMeta.run.id)
-  const showComposerHint = !isEmpty && ready && !composerHintDismissed && activeSelected.length === 0 && !selecting && !activityVisible
+  const composerHint = t('composerHint')
+  const showComposerHint = !handleSubmit && composerHint !== '' && !isEmpty && ready && !composerHintDismissed && activeSelected.length === 0 && !selecting && !activityVisible
 
   const prevLineageByMatRef = useRef(new Map<string, ReadonlySet<string>>())
   const lineageByMaterial = useMemo(
@@ -3111,14 +3174,36 @@ export function ResonanceCanvas({
     ? visibleWorldRect(viewportSize.width, viewportSize.height, camera, 960)
     : null
 
-  // Opt this view into full-bleed viewport sizing when a host overlays its composer at bottom.
+  const claimKeys = () => { isCurrentRef.current = true }
+  const dropProps: DOMAttributes<HTMLElement> = {
+    onDragOver: (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      setDropping(true)
+    },
+    onDragLeave: (event) => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false)
+    },
+    // Also where a reader takes the file for itself.
+    onDropCapture: () => setDropping(false),
+    onDrop: (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return
+      event.preventDefault()
+      const dropped = [...event.dataTransfer.files]
+      setAttachedFiles((prev) => [...prev, ...dropped])
+    },
+  }
+
   return (
     <ResonancePrimitivesContext.Provider value={mergedPrimitives}>
     <section
       ref={sectionRef}
-      className="dsh-resonance-canvas"
-      aria-label={t('summary')}
-      data-conversation-composer-overlay={composerOverlay ? '' : undefined}
+      className="resonance-canvas"
+      aria-label={t('emptyCanvasTitle')}
+      style={style}
+      onPointerDownCapture={claimKeys}
+      onFocusCapture={claimKeys}
+      {...(handleSubmit && dropProps)}
       data-selecting={selecting || undefined}
       data-panning={spaceHeld || undefined}
       data-far={camera.zoom < FINGER_MIN_ZOOM || undefined}
@@ -3177,9 +3262,9 @@ export function ResonanceCanvas({
                 isCameraMovingRef={material.format === 'pdf' ? cameraMovingRef : undefined}
                 onCameraMoveStartSubscribe={material.format === 'pdf' ? subscribeCameraMoveStart : undefined}
                 onCameraSettleSubscribe={material.format === 'pdf' ? subscribeCameraSettle : undefined}
-                readMaterial={api.readMaterial}
-                readPdfAsset={api.readPdfAsset}
-                onReplaceMaterial={api.replaceMaterial}
+                readMaterial={readMaterial}
+                readPdfAsset={readPdfAsset}
+                onReplaceMaterial={handleReplaceMaterial}
                 onInteract={handleReaderInteract}
                 onStartMove={handleStartMoveMaterial}
                 onStartResize={handleStartResizeMaterial}
@@ -3307,7 +3392,7 @@ export function ResonanceCanvas({
               <div className="rc-inline-composer-head">
                 <strong>{`${t('reply')} → ${inlineComposer.parent.code}`}</strong>
                 <button type="button" className="rc-icon-btn" aria-label={t('cancel')} onClick={() => setInlineComposer(null)}>
-                  <IconCloseOutlineRegular size={14} />
+                  <CloseIcon size={14} />
                 </button>
               </div>
               <textarea
@@ -3375,8 +3460,8 @@ export function ResonanceCanvas({
                       setIndexOpen((v) => !v)
                     }}
                   >
-                    <IconListPenOutlineRegular size={14} />
-                    <span>{t('annotationsNav')}</span>
+                    <NotesIcon size={14} />
+                    <span className="rc-hud-label">{t('annotationsNav')}</span>
                     <span className="rc-hud-count">{annotations.length}</span>
                   </button>
                 )}
@@ -3389,15 +3474,15 @@ export function ResonanceCanvas({
                     className="rc-hud-btn"
                     data-active={backupPanelOpen || undefined}
                     aria-expanded={backupPanelOpen}
-                    aria-label={t('materialsPanelTitle')}
+                    aria-label={t(backupsApply(materials) ? 'materialsPanelTitle' : 'materialsNav')}
                     onClick={() => {
                       setIndexOpen(false)
                       setBackupError(null)
                       setBackupPanelOpen((v) => !v)
                     }}
                   >
-                    <IconDeliverDocRegular size={14} />
-                    <span>{t('materialsNav')}</span>
+                    <DocumentIcon size={14} />
+                    <span className="rc-hud-label">{t('materialsNav')}</span>
                     <span className="rc-hud-count">{materials.length}</span>
                     {hasMissingMaterial && <StateDot state="error" size={6} />}
                   </button>
@@ -3418,7 +3503,7 @@ export function ResonanceCanvas({
 
           <div className="rc-hud-cluster rc-hud-right" onPointerDown={(e) => e.stopPropagation()}>
             <div className="rc-hud-island">
-              <Tooltip label={t('selectModeHint')} shortcutKeys={['Shift']} portal>
+              <Tooltip label={t('selectModeHint')} shortcutKeys={['Shift']}>
                 <button
                   type="button"
                   className="rc-hud-btn"
@@ -3427,12 +3512,12 @@ export function ResonanceCanvas({
                   aria-label={t(selecting ? 'selectModeActive' : 'selectMode')}
                   onClick={() => setSelectMode((v) => !v)}
                 >
-                  <IconLayersOutlineRegular size={14} />
+                  <LayersIcon size={14} />
                   <span className="rc-hud-label">{t('selectMode')}</span>
                 </button>
               </Tooltip>
               <span className="rc-hud-sep" aria-hidden="true" />
-              <Tooltip label={t('tidyLayout')} portal>
+              <Tooltip label={t('tidyLayout')}>
                 <button
                   type="button"
                   className="rc-hud-btn"
@@ -3445,7 +3530,7 @@ export function ResonanceCanvas({
                 </button>
               </Tooltip>
               <span className="rc-hud-sep" aria-hidden="true" />
-              <Tooltip label={t('undo')} portal>
+              <Tooltip label={t('undo')}>
                 <button
                   type="button"
                   className="rc-hud-btn rc-hud-icon-btn"
@@ -3456,7 +3541,7 @@ export function ResonanceCanvas({
                   <UndoIcon />
                 </button>
               </Tooltip>
-              <Tooltip label={t('redo')} portal>
+              <Tooltip label={t('redo')}>
                 <button
                   type="button"
                   className="rc-hud-btn rc-hud-icon-btn"
@@ -3473,12 +3558,12 @@ export function ResonanceCanvas({
 
         <div className="rc-viewport-dock" onPointerDown={(e) => e.stopPropagation()}>
           <div className="rc-hud-island">
-            <Tooltip label={t('zoomOut')} portal>
+            <Tooltip label={t('zoomOut')}>
               <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('zoomOut')} onClick={() => zoomBy(1 / 1.2)}>
                 −
               </button>
             </Tooltip>
-            <Tooltip label={t('resetZoom')} portal>
+            <Tooltip label={t('resetZoom')}>
               <button
                 ref={spatial.zoomReadoutRef}
                 type="button"
@@ -3489,15 +3574,15 @@ export function ResonanceCanvas({
                 {Math.round(cameraRef.current.zoom * 100)}%
               </button>
             </Tooltip>
-            <Tooltip label={t('zoomIn')} portal>
+            <Tooltip label={t('zoomIn')}>
               <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('zoomIn')} onClick={() => zoomBy(1.2)}>
                 +
               </button>
             </Tooltip>
             <span className="rc-hud-sep" aria-hidden="true" />
-            <Tooltip label={t('fitView')} portal>
+            <Tooltip label={t('fitView')}>
               <button type="button" className="rc-hud-btn rc-hud-icon-btn" aria-label={t('fitView')} onClick={fitCanvas}>
-                <IconFullscreenOutlineRegular size={14} />
+                <FullscreenIcon size={14} />
               </button>
             </Tooltip>
             <FocusActiveButton
@@ -3577,7 +3662,7 @@ export function ResonanceCanvas({
         <div className="rc-bottom-dock">
           {showComposerHint && (
             <div className="rc-composer-hint" role="note" onPointerDown={(e) => e.stopPropagation()}>
-              <span>{t('composerHint')}</span>
+              <span>{composerHint}</span>
               <button
                 type="button"
                 className="rc-icon-btn"
@@ -3587,7 +3672,7 @@ export function ResonanceCanvas({
                   setComposerHintDismissed(true)
                 }}
               >
-                <IconCloseOutlineRegular size={14} />
+                <CloseIcon size={14} />
               </button>
             </div>
           )}
@@ -3611,6 +3696,10 @@ export function ResonanceCanvas({
             t={t}
           />
         </div>
+
+        {handleSubmit && (
+          <Composer files={attachedFiles} dropping={dropping} setFiles={setAttachedFiles} onSubmit={handleSubmit} t={t} />
+        )}
       </div>
     </section>
     </ResonancePrimitivesContext.Provider>

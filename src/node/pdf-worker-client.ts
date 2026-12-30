@@ -7,7 +7,7 @@ export interface PdfWorkerClientOptions {
   readonly idleMs?: number
   readonly timeoutMs?: number
   readonly maxDocs?: number
-  readonly workerUrl?: URL
+  readonly workerUrl?: URL | undefined
 }
 
 export interface PdfWorkerReadOptions {
@@ -56,7 +56,7 @@ export class PdfWorkerClient {
   private readonly idleMs: number
   private readonly timeoutMs: number
   private readonly maxDocs: number
-  private readonly workerUrl: URL
+  private readonly workerUrl: URL | undefined
   private worker: Worker | null = null
   private loadedKeys = new Set<string>()
   private queue: Promise<void> = Promise.resolve()
@@ -70,7 +70,7 @@ export class PdfWorkerClient {
     this.idleMs = options.idleMs ?? DEFAULT_IDLE_MS
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.maxDocs = Math.max(1, options.maxDocs ?? DEFAULT_MAX_DOCS)
-    this.workerUrl = options.workerUrl ?? new URL('./pdf-worker.js', import.meta.url)
+    this.workerUrl = options.workerUrl
   }
 
   get spawnCount(): number {
@@ -263,7 +263,8 @@ export class PdfWorkerClient {
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker
-    const worker = new Worker(this.workerUrl)
+    // Bundlers look for the second form, and know the file only when it is written out like this.
+    const worker = this.workerUrl ? new Worker(this.workerUrl) : new Worker(new URL('./pdf-worker.js', import.meta.url))
     this.spawns++
     this.worker = worker
     worker.once('exit', () => {

@@ -108,8 +108,8 @@ function RegionBoxIcon() {
 
 export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialName = false, paperTooltip, onFocusPaper, t }: ReaderToolbarProps) {
   const {
-    IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular,
-    IconFlatListOutlineRegular, IconFullscreenOutlineRegular, IconSearchOutlineRegular, Tooltip,
+    ChevronDownIcon, ChevronUpIcon, CloseIcon,
+    ListIcon, FullscreenIcon, SearchIcon, Tooltip,
   } = useResonancePrimitives()
   const currentPdfPage = state?.kind === 'pdf' ? state.currentPage : 1
   const [pageDraft, setPageDraft] = useState(String(currentPdfPage))
@@ -142,7 +142,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
       onPointerDown={(e) => e.stopPropagation()}
     >
       <div className="rc-reader-toolbar rc-hud-island">
-        <Tooltip label={paperJumpLabel} portal>
+        <Tooltip label={paperJumpLabel}>
           <button
             type="button"
             className="rc-toolbar-paper"
@@ -192,7 +192,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
               </>
             )}
             {state.ready && state.outline.length > 0 && (
-              <Tooltip label={t('pdfOutline')} portal>
+              <Tooltip label={t('pdfOutline')}>
                 <button
                   type="button"
                   className="rc-toolbar-btn"
@@ -201,12 +201,12 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                   aria-label={t('pdfOutline')}
                   onClick={() => state.setOutlineOpen(!state.outlineOpen)}
                 >
-                  <IconFlatListOutlineRegular size={14} />
+                  <ListIcon size={14} />
                   <span className="rc-toolbar-label">{t('pdfOutline')}</span>
                 </button>
               </Tooltip>
             )}
-            <Tooltip label={t('pdfSearch')} portal>
+            <Tooltip label={t('pdfSearch')}>
               <button
                 type="button"
                 className="rc-toolbar-btn"
@@ -216,11 +216,11 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                 disabled={!state.ready}
                 onClick={() => state.setSearchOpen(!state.searchOpen)}
               >
-                <IconSearchOutlineRegular size={14} />
+                <SearchIcon size={14} />
                 <span className="rc-toolbar-label">{t('pdfSearch')}</span>
               </button>
             </Tooltip>
-            <Tooltip label={t('regionAltHint')} portal>
+            <Tooltip label={t('regionAltHint')}>
               <button
                 type="button"
                 className="rc-toolbar-btn"
@@ -249,7 +249,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
 
         {state.kind === 'image' && (
           <>
-            <Tooltip label={t('regionAltHint')} portal>
+            <Tooltip label={t('regionAltHint')}>
               <button
                 type="button"
                 className="rc-toolbar-btn"
@@ -262,7 +262,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                 <span className="rc-toolbar-label">{t(state.regionMode ? 'cancelRegion' : 'highlightRegion')}</span>
               </button>
             </Tooltip>
-            <Tooltip label={t('viewFullImage')} portal>
+            <Tooltip label={t('viewFullImage')}>
               <button
                 type="button"
                 className="rc-toolbar-btn"
@@ -270,7 +270,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                 disabled={!state.loaded}
                 onClick={() => state.openLightbox()}
               >
-                <IconFullscreenOutlineRegular size={14} />
+                <FullscreenIcon size={14} />
                 <span className="rc-toolbar-label">{t('viewFullImage')}</span>
               </button>
             </Tooltip>
@@ -279,14 +279,14 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
 
         <span className="rc-hud-sep" aria-hidden="true" />
 
-        <Tooltip label={t('collapseMaterial')} portal>
+        <Tooltip label={t('collapseMaterial')}>
           <button
             type="button"
             className="rc-icon-btn"
             aria-label={t('collapseMaterial')}
             onClick={() => state.requestCollapse()}
           >
-            <IconChevronUpOutlineRegular size={14} />
+            <ChevronUpIcon size={14} />
           </button>
         </Tooltip>
       </div>
@@ -323,7 +323,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                 disabled={state.searchMatchesCount === 0}
                 onClick={() => state.jumpToMatch(-1)}
               >
-                <IconChevronUpOutlineRegular size={14} />
+                <ChevronUpIcon size={14} />
               </button>
               <button
                 type="button"
@@ -332,7 +332,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                 disabled={state.searchMatchesCount === 0}
                 onClick={() => state.jumpToMatch(1)}
               >
-                <IconChevronDownOutlineRegular size={14} />
+                <ChevronDownIcon size={14} />
               </button>
               <button
                 type="button"
@@ -340,7 +340,7 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                 aria-label={t('cancel')}
                 onClick={() => state.setSearchOpen(false)}
               >
-                <IconCloseOutlineRegular size={14} />
+                <CloseIcon size={14} />
               </button>
             </div>
           )}

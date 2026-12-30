@@ -1,5 +1,4 @@
 import { Buffer } from 'node:buffer'
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   activeAnnotationVersionOf, annotationVersionsOf, MAX_QUOTE, MAX_TEXT, sameAnchor,
@@ -7,13 +6,13 @@ import {
 } from '../core/contract.js'
 import { classifyWorkbenchError, WorkbenchError } from '../core/errors.js'
 import { filterAnnotations, findTextSearchMatches } from '../core/geometry.js'
+import { isModelImage, rasterMime, type ImageMediaType } from '../core/image-type.js'
 import {
   addAnnotation, editAnnotation, markAnnotationDeletion, resolveAnnotation, resolveMaterial,
 } from '../core/graph.js'
 import { refId, refIds, type StoredMaterial, type WorkbenchRecord } from '../core/schema.js'
 import type { ActivityTracker } from './activity.js'
 import { resolveTextQuoteSpan } from './anchor-resolve.js'
-import { readOriginal, type ImageMediaType, type MaterialBlobStore } from './materials.js'
 import type { PdfWorkerClient } from './pdf-worker-client.js'
 import type { PdfPageResult, PdfSearchResult } from './pdf-worker.js'
 import type { WorkbenchStore } from './store.js'
@@ -31,32 +30,34 @@ export const WORKBENCH_TOOL_NAMES = [
 
 export type WorkbenchToolName = (typeof WORKBENCH_TOOL_NAMES)[number]
 
-export interface WorkbenchImageAttachment {
-  readonly material: StoredMaterial
+/** A picture for the model to look at. */
+export interface WorkbenchImage {
   readonly data: Uint8Array
   readonly mediaType: ImageMediaType
   readonly name: string
-  readonly coordNote: string
-  readonly page?: number
+  /** Tells the model what it sees. Goes with the picture. */
+  readonly caption: string
 }
 
+/** One call of a tool. */
 export interface WorkbenchToolCallContext {
   readonly cwd: string
   readonly signal: AbortSignal
-  readonly callId?: string
-  readonly sessionId?: string
+  readonly sessionId: string
+  readonly callId: string
+  /** Which turn of a chat this is, counted from 1, if the host counts them. Kept with what the model writes. */
   readonly turn?: number
-  supportsImages?(): Promise<boolean> | boolean
-  attachImage?(image: WorkbenchImageAttachment): Promise<void>
-  concludeTurn?(): void
+  supportsImages(): Promise<boolean> | boolean
+  attachImage(image: WorkbenchImage): Promise<void> | void
+  /** The model has called `finish_response`. */
+  concludeTurn(): void
 }
 
 export interface WorkbenchToolsDeps {
   readonly store: WorkbenchStore
-  readonly blobs: MaterialBlobStore
+  readonly activity: ActivityTracker
   readonly pdfWorker: PdfWorkerClient
-  readonly activity?: ActivityTracker
-  readonly dirName?: string
+  readOriginal(cwd: string, material: StoredMaterial, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>
 }
 
 export interface WorkbenchToolSpec<S extends z.ZodType = z.ZodType> {
@@ -218,10 +219,10 @@ async function resolveToolAnchorInput(
   existing?: Annotation,
 ): Promise<AnnotationInput> {
   const replyTo = input.replyTo.map((ref) => resolveAnnotation(record, ref).id)
-  if (new Set(replyTo).size !== replyTo.length) throw new WorkbenchError('duplicate-ids', 'replyTo targets must be distinct.')
+  if (new Set(replyTo).size !== replyTo.length) throw new WorkbenchError('duplicate-ids', { field: 'replyTo targets' })
 
   if (input.anchor === null) {
-    if (!input.text.trim()) throw new WorkbenchError('insight-empty', 'An insight needs text or an original position.')
+    if (!input.text.trim()) throw new WorkbenchError('insight-empty')
     return { text: input.text, replyTo, anchor: null }
   }
 
@@ -232,25 +233,24 @@ async function resolveToolAnchorInput(
     return { text: input.text, replyTo, anchor: reused }
   }
 
+  // The model hears this before it looks for a better quote.
   if (existing && record.materials.some((item) => item.articleAnnotationId === existing.id)) {
-    throw new WorkbenchError('article-anchor-fixed', 'The article annotation stays linked to its original.')
+    throw new WorkbenchError('article-anchor-fixed')
   }
 
   if (rawAnchor.kind === 'article') {
     return { text: input.text, replyTo, anchor: { kind: 'article', materialId: material.id } }
   }
 
-  const dirName = deps.dirName ?? deps.store.dirName
-
   if (rawAnchor.kind === 'text') {
     if (material.format !== 'text' && material.format !== 'markdown') {
-      throw new WorkbenchError('anchor-format-mismatch', 'The position does not match the original format.')
+      throw new WorkbenchError('anchor-format-mismatch')
     }
-    const bytes = await readOriginal(deps.blobs, material, signal, cwd, dirName)
+    const bytes = await deps.readOriginal(cwd, material, signal)
     const source = new TextDecoder().decode(bytes)
     if (rawAnchor.start !== undefined && rawAnchor.end !== undefined) {
       if (source.slice(rawAnchor.start, rawAnchor.end) !== rawAnchor.quote) {
-        throw new WorkbenchError('quote-mismatch', 'The quoted text does not match the original.')
+        throw new WorkbenchError('quote-mismatch')
       }
       return {
         text: input.text,
@@ -270,7 +270,7 @@ async function resolveToolAnchorInput(
       contextAfter: rawAnchor.contextAfter,
     })
     if (!resolved) {
-      throw new WorkbenchError('quote-mismatch', 'The quoted text does not match the original.')
+      throw new WorkbenchError('quote-mismatch')
     }
     return {
       text: input.text,
@@ -287,15 +287,15 @@ async function resolveToolAnchorInput(
 
   if (rawAnchor.kind === 'pdf-text') {
     if (material.format !== 'pdf') {
-      throw new WorkbenchError('anchor-format-mismatch', 'The position does not match the original format.')
+      throw new WorkbenchError('anchor-format-mismatch')
     }
     const docKey = `${material.attachmentId}:${material.bytes}`
-    const loadBytes = () => readOriginal(deps.blobs, material, signal, cwd, dirName)
+    const loadBytes = () => deps.readOriginal(cwd, material, signal)
     if (rawAnchor.rects !== undefined) {
       const count = await deps.pdfWorker.pageCount({ docKey, loadBytes }, signal)
       if (!count.ok) throw new Error(count.message)
       if (rawAnchor.page > count.pages) {
-        throw new WorkbenchError('pdf-page-out-of-range', `This PDF has ${count.pages} pages.`, { pages: count.pages })
+        throw new WorkbenchError('pdf-page-out-of-range', { pages: count.pages })
       }
       return {
         text: input.text,
@@ -320,10 +320,10 @@ async function resolveToolAnchorInput(
     }, signal)
     if (!located.ok) {
       if (located.errorCode === 'pdf-page-out-of-range' && located.pages !== undefined) {
-        throw new WorkbenchError('pdf-page-out-of-range', located.message, { pages: located.pages })
+        throw new WorkbenchError('pdf-page-out-of-range', { pages: located.pages })
       }
       if (located.errorCode === 'quote-mismatch') {
-        throw new WorkbenchError('quote-mismatch', located.message)
+        throw new WorkbenchError('quote-mismatch')
       }
       throw new Error(located.message)
     }
@@ -344,7 +344,7 @@ async function resolveToolAnchorInput(
   if (material.format === 'image') {
     const targetPage = rawAnchor.page ?? 1
     if (targetPage !== 1) {
-      throw new WorkbenchError('anchor-format-mismatch', 'The position does not match the original format.')
+      throw new WorkbenchError('anchor-format-mismatch')
     }
     return {
       text: input.text,
@@ -354,15 +354,15 @@ async function resolveToolAnchorInput(
   }
   if (material.format === 'pdf') {
     if (rawAnchor.page === undefined) {
-      throw new WorkbenchError('anchor-format-mismatch', 'The position does not match the original format.')
+      throw new WorkbenchError('anchor-format-mismatch')
     }
     const count = await deps.pdfWorker.pageCount({
       docKey: `${material.attachmentId}:${material.bytes}`,
-      loadBytes: () => readOriginal(deps.blobs, material, signal, cwd, dirName),
+      loadBytes: () => deps.readOriginal(cwd, material, signal),
     }, signal)
     if (!count.ok) throw new Error(count.message)
     if (rawAnchor.page > count.pages) {
-      throw new WorkbenchError('pdf-page-out-of-range', `This PDF has ${count.pages} pages.`, { pages: count.pages })
+      throw new WorkbenchError('pdf-page-out-of-range', { pages: count.pages })
     }
     return {
       text: input.text,
@@ -370,7 +370,7 @@ async function resolveToolAnchorInput(
       anchor: { kind: 'region', materialId: material.id, page: rawAnchor.page, rect: rawAnchor.rect },
     }
   }
-  throw new WorkbenchError('anchor-format-mismatch', 'The position does not match the original format.')
+  throw new WorkbenchError('anchor-format-mismatch')
 }
 
 function stepError(error: unknown) {
@@ -396,26 +396,10 @@ function textChunk(text: string, offset: number) {
   return { text: text.slice(offset, end), offset, nextOffset: end < text.length ? end : null }
 }
 
-async function emitImageAttachment(
-  material: StoredMaterial,
-  data: Uint8Array,
-  mediaType: ImageMediaType,
-  ctx: WorkbenchToolCallContext,
-  page?: number,
-): Promise<boolean> {
-  if (!ctx.attachImage) return false
-  ctx.signal.throwIfAborted()
+function pictureOf(material: StoredMaterial, data: Uint8Array, mediaType: ImageMediaType, page?: number): WorkbenchImage {
   const name = page === undefined ? material.name : `${material.name} · page ${page}.png`
-  const coordNote = `Normalized region coords [0,1] from top-left (0,0) to bottom-right (1,1), page=${page ?? 1}.`
-  await ctx.attachImage({
-    material,
-    data,
-    mediaType,
-    name,
-    coordNote,
-    ...(page !== undefined ? { page } : {}),
-  })
-  return true
+  const coords = `Normalized region coords [0,1] from top-left (0,0) to bottom-right (1,1), page=${page ?? 1}.`
+  return { data, mediaType, name, caption: `Original material ${material.code} (${material.id}): ${name}. ${coords}` }
 }
 
 async function readForModel(
@@ -424,12 +408,10 @@ async function readForModel(
   args: z.output<typeof readInput>,
   ctx: WorkbenchToolCallContext,
 ) {
-  const dirName = deps.dirName ?? deps.store.dirName
   const head = { materialId: material.id, code: material.code, name: material.name, format: material.format }
-  const canVisual = async () => Boolean(ctx.attachImage && await ctx.supportsImages?.())
 
   if (material.format === 'pdf') {
-    const visual = args.visual && await canVisual()
+    const visual = args.visual && await ctx.supportsImages()
     let page: PdfPageResult
     try {
       page = await deps.pdfWorker.readPage({
@@ -437,7 +419,7 @@ async function readForModel(
         page: args.page,
         visual,
         outline: args.outline,
-        loadBytes: () => readOriginal(deps.blobs, material, ctx.signal, ctx.cwd, dirName),
+        loadBytes: () => deps.readOriginal(ctx.cwd, material, ctx.signal),
       }, ctx.signal)
     } catch (error) {
       if (classifyWorkbenchError(error)?.code === 'material-source-missing') {
@@ -451,19 +433,17 @@ async function readForModel(
     }
     if (!page.ok) {
       if (page.errorCode === 'pdf-page-out-of-range' && page.pages !== undefined) {
-        throw new WorkbenchError('pdf-page-out-of-range', page.message, { pages: page.pages })
+        throw new WorkbenchError('pdf-page-out-of-range', { pages: page.pages })
       }
       throw new Error(page.message)
     }
-    const imageAttached = page.image !== undefined
-      ? await emitImageAttachment(material, page.image, 'image/png', ctx, args.page)
-      : false
+    if (page.image !== undefined) await ctx.attachImage(pictureOf(material, page.image, 'image/png', args.page))
     return {
       ...head,
       page: args.page,
       pages: page.pages,
       ...textChunk(page.text, args.offset),
-      imageAttached,
+      imageAttached: page.image !== undefined,
       ...(page.image && page.imageWidth !== undefined && page.imageHeight !== undefined
         ? { imageSize: { width: page.imageWidth, height: page.imageHeight } }
         : {}),
@@ -475,7 +455,7 @@ async function readForModel(
   }
   let bytes: Uint8Array<ArrayBuffer>
   try {
-    bytes = await readOriginal(deps.blobs, material, ctx.signal, ctx.cwd, dirName)
+    bytes = await deps.readOriginal(ctx.cwd, material, ctx.signal)
   } catch (error) {
     if (classifyWorkbenchError(error)?.code === 'material-source-missing') {
       return {
@@ -489,8 +469,13 @@ async function readForModel(
   if (material.format === 'text' || material.format === 'markdown') {
     return { ...head, ...textChunk(new TextDecoder().decode(bytes), args.offset) }
   }
-  if (material.format === 'image' && await canVisual()) {
-    await emitImageAttachment(material, bytes, material.mediaType as ImageMediaType, ctx)
+  if (material.format === 'image') {
+    const mediaType = rasterMime(bytes)
+    const unavailable = !await ctx.supportsImages()
+      ? 'The active model does not advertise image input.'
+      : isModelImage(mediaType) ? null : 'Only PNG, JPEG, WebP, and GIF images can be shown to a model.'
+    if (unavailable !== null) return { ...head, bytes: bytes.byteLength, imageUnavailable: unavailable }
+    await ctx.attachImage(pictureOf(material, bytes, mediaType as ImageMediaType))
     return {
       ...head,
       imageAttached: true,
@@ -505,13 +490,12 @@ async function readForModel(
     offset: args.offset,
     data: Buffer.from(bytes.subarray(args.offset, end)).toString('base64'),
     nextOffset: end < bytes.byteLength ? end : null,
-    ...(material.format === 'image' ? { imageUnavailable: 'The active model does not advertise image input.' } : {}),
   }
 }
 
-/** Create the eight framework-agnostic Resonance workbench tool specifications (usable by DSH, MCP, or CLI). */
+/** Create the eight tools that a model reads and writes the canvas with, in whatever form a host calls tools. */
 export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpec[] {
-  const dirName = deps.dirName ?? deps.store.dirName
+  const { store, activity, pdfWorker } = deps
 
   function tool<S extends z.ZodType>(
     name: WorkbenchToolName,
@@ -551,7 +535,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
         ...pagination,
       }),
       async ({ ids, query, author, materialId, pendingDeletion, includeHistory, offset, limit }, ctx) => {
-        const record = await deps.store.read(ctx.cwd, ctx.signal)
+        const record = await store.read(ctx.cwd, ctx.signal)
         const exactRefs = ids && ids.length > 0 ? ids : undefined
         const preResolved = exactRefs
           ? exactRefs.flatMap((ref) => {
@@ -566,22 +550,19 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
         const preMaterial = !exactRefs && materialId !== undefined
           ? record.materials.find((item) => item.id === materialId || item.code === materialId.trim().toUpperCase())
           : undefined
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            {
-              callId,
-              tool: 'list_annotations',
-              detail: { kind: 'list-annotations', ...(preCodes ? { codes: preCodes } : {}), ...(trimmedQuery ? { query: trimmedQuery } : {}) },
-              ...(preMaterial ? { materialId: preMaterial.id } : {}),
-              annotationIds: preIds,
-            },
-            preCodes
-              ? { kind: 'reading-annotations', codes: preCodes, annotationIds: preIds }
-              : { kind: 'listing-annotations', ...(trimmedQuery ? { query: trimmedQuery } : {}), annotationIds: [] },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          {
+            callId: ctx.callId,
+            tool: 'list_annotations',
+            detail: { kind: 'list-annotations', ...(preCodes ? { codes: preCodes } : {}), ...(trimmedQuery ? { query: trimmedQuery } : {}) },
+            ...(preMaterial ? { materialId: preMaterial.id } : {}),
+            annotationIds: preIds,
+          },
+          preCodes
+            ? { kind: 'reading-annotations', codes: preCodes, annotationIds: preIds }
+            : { kind: 'listing-annotations', ...(trimmedQuery ? { query: trimmedQuery } : {}), annotationIds: [] },
+        )
         try {
           let result: { readonly items: readonly Annotation[]; readonly nextOffset: number | null }
           let resolvedCodes = preCodes
@@ -609,17 +590,13 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
               ? { ...rest, activeVersion, totalVersions: versions.length, versions }
               : { ...rest, activeVersion, totalVersions: versions.length }
           })
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'done', {
-              detail: { kind: 'list-annotations', ...(resolvedCodes ? { codes: resolvedCodes } : {}), ...(trimmedQuery ? { query: trimmedQuery } : {}), count: items.length },
-              annotationIds: result.items.map((item) => item.id),
-            })
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'done', {
+            detail: { kind: 'list-annotations', ...(resolvedCodes ? { codes: resolvedCodes } : {}), ...(trimmedQuery ? { query: trimmedQuery } : {}), count: items.length },
+            annotationIds: result.items.map((item) => item.id),
+          })
           return { items, nextOffset: result.nextOffset }
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -633,25 +610,22 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
           .describe('Set true to include PDF page counts and table-of-contents outlines.'),
       }),
       async ({ offset, limit, outline }, ctx) => {
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            { callId, tool: 'list_materials', detail: { kind: 'list-materials' } },
-            { kind: 'listing-materials', annotationIds: [] },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          { callId: ctx.callId, tool: 'list_materials', detail: { kind: 'list-materials' } },
+          { kind: 'listing-materials', annotationIds: [] },
+        )
         try {
-          const { materials } = await deps.store.read(ctx.cwd, ctx.signal)
+          const { materials } = await store.read(ctx.cwd, ctx.signal)
           const page = paginate(materials, offset, limit)
           const items = await Promise.all(page.items.map(async (raw) => {
             const { attachmentId, image, layout, ...item } = raw
             if (!outline || raw.format !== 'pdf') return item
             try {
-              const info = await deps.pdfWorker.pageCount({
+              const info = await pdfWorker.pageCount({
                 docKey: `${attachmentId}:${raw.bytes}`,
                 outline: true,
-                loadBytes: () => readOriginal(deps.blobs, raw, ctx.signal, ctx.cwd, dirName),
+                loadBytes: () => deps.readOriginal(ctx.cwd, raw, ctx.signal),
               }, ctx.signal)
               if (!info.ok) return { ...item, outlineUnavailable: info.message }
               return {
@@ -668,14 +642,10 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
               return { ...item, outlineUnavailable: error instanceof Error ? error.message : String(error) }
             }
           }))
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'done', { detail: { kind: 'list-materials', count: items.length } })
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'done', { detail: { kind: 'list-materials', count: items.length } })
           return { ...page, items }
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -685,48 +655,41 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
       'Read a saved original by material code (M1) or ID. PDFs have 1-based pages. With an image-capable model set visual=true for a PDF page image (returning imageSize for normalized [0,1] region coordinates). Raster originals are presented as images when available.',
       readInput,
       async (args, ctx) => {
-        const record = await deps.store.read(ctx.cwd, ctx.signal)
+        const record = await store.read(ctx.cwd, ctx.signal)
         const preMaterial = record.materials.find(
           (item) => item.id === args.materialId || item.code === args.materialId.trim().toUpperCase(),
         )
         const materialCode = preMaterial?.code ?? (args.materialId.trim() || args.materialId)
         const pageNum = preMaterial?.format === 'pdf' ? args.page : undefined
         const startDetail = { kind: 'read-material' as const, materialCode, ...(pageNum !== undefined ? { page: pageNum } : {}) }
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            {
-              callId,
-              tool: 'read_material',
-              detail: startDetail,
-              ...(preMaterial ? { materialId: preMaterial.id, page: pageNum } : {}),
-            },
-            {
-              kind: 'reading-material',
-              ...(preMaterial ? { materialId: preMaterial.id } : {}),
-              materialCode,
-              ...(pageNum !== undefined ? { page: pageNum } : {}),
-              annotationIds: [],
-            },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          {
+            callId: ctx.callId,
+            tool: 'read_material',
+            detail: startDetail,
+            ...(preMaterial ? { materialId: preMaterial.id, page: pageNum } : {}),
+          },
+          {
+            kind: 'reading-material',
+            ...(preMaterial ? { materialId: preMaterial.id } : {}),
+            materialCode,
+            ...(pageNum !== undefined ? { page: pageNum } : {}),
+            annotationIds: [],
+          },
+        )
         try {
           const material = resolveMaterial(record, args.materialId)
           const donePage = material.format === 'pdf' ? args.page : undefined
           const result = await readForModel(deps, material, args, ctx)
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'done', {
-              detail: { kind: 'read-material', materialCode: material.code, ...(donePage !== undefined ? { page: donePage } : {}) },
-              materialId: material.id,
-              ...(donePage !== undefined ? { page: donePage } : {}),
-            })
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'done', {
+            detail: { kind: 'read-material', materialCode: material.code, ...(donePage !== undefined ? { page: donePage } : {}) },
+            materialId: material.id,
+            ...(donePage !== undefined ? { page: donePage } : {}),
+          })
           return result
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -736,7 +699,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
       'Search text across saved originals (PDF, Markdown, or plain text) for a case-insensitive phrase. Omit materialId to search all searchable originals in the workbench. Returns matching snippets with PDF page numbers or text character offsets.',
       searchMaterialsInput,
       async (args, ctx) => {
-        const record = await deps.store.read(ctx.cwd, ctx.signal)
+        const record = await store.read(ctx.cwd, ctx.signal)
         const q = args.query.trim()
         const preMaterial = args.materialId !== undefined
           ? record.materials.find((item) => item.id === args.materialId || item.code === args.materialId!.trim().toUpperCase())
@@ -746,19 +709,16 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
           query: q,
           ...(preMaterial ? { materialCode: preMaterial.code } : {}),
         }
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            { callId, tool: 'search_materials', detail: baseDetail, ...(preMaterial ? { materialId: preMaterial.id } : {}) },
-            {
-              kind: 'searching-materials',
-              query: q,
-              ...(preMaterial ? { materialId: preMaterial.id, materialCode: preMaterial.code } : {}),
-              annotationIds: [],
-            },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          { callId: ctx.callId, tool: 'search_materials', detail: baseDetail, ...(preMaterial ? { materialId: preMaterial.id } : {}) },
+          {
+            kind: 'searching-materials',
+            query: q,
+            ...(preMaterial ? { materialId: preMaterial.id, materialCode: preMaterial.code } : {}),
+            annotationIds: [],
+          },
+        )
         try {
           const target = args.materialId !== undefined ? resolveMaterial(record, args.materialId) : undefined
           const skipped: {
@@ -774,12 +734,10 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
 
           if (target && target.format !== 'pdf' && target.format !== 'markdown' && target.format !== 'text') {
             skipped.push({ materialId: target.id, code: target.code, reason: 'unsearchable-format' })
-            if (deps.activity && ctx.sessionId !== undefined) {
-              deps.activity.toolEnd(ctx.sessionId, callId, 'done', {
-                detail: { ...baseDetail, matchCount: 0 },
-                materialId: target.id,
-              })
-            }
+            activity.toolEnd(ctx.sessionId, ctx.callId, 'done', {
+              detail: { ...baseDetail, matchCount: 0 },
+              materialId: target.id,
+            })
             return { query: q, matches, truncated: false, skipped }
           }
 
@@ -795,11 +753,11 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
             if (material.format === 'pdf') {
               let res: PdfSearchResult
               try {
-                res = await deps.pdfWorker.search({
+                res = await pdfWorker.search({
                   docKey: `${material.attachmentId}:${material.bytes}`,
                   query: q,
                   limit: remaining,
-                  loadBytes: () => readOriginal(deps.blobs, material, ctx.signal, ctx.cwd, dirName),
+                  loadBytes: () => deps.readOriginal(ctx.cwd, material, ctx.signal),
                 }, ctx.signal)
               } catch (error) {
                 if (isAborted(error, ctx.signal)) throw error
@@ -848,7 +806,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
             } else if (material.format === 'text' || material.format === 'markdown') {
               let bytes: Uint8Array<ArrayBuffer>
               try {
-                bytes = await readOriginal(deps.blobs, material, ctx.signal, ctx.cwd, dirName)
+                bytes = await deps.readOriginal(ctx.cwd, material, ctx.signal)
               } catch (error) {
                 if (isAborted(error, ctx.signal)) throw error
                 if (classifyWorkbenchError(error)?.code === 'material-source-missing') {
@@ -895,13 +853,11 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
             ? matches.find((m) => 'page' in m)?.page
             : (firstMatch && 'page' in firstMatch ? firstMatch.page : undefined)
 
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'done', {
-              detail: { ...baseDetail, matchCount: matches.length },
-              ...(jumpMaterialId ? { materialId: jumpMaterialId } : {}),
-              ...(jumpPage !== undefined ? { page: jumpPage } : {}),
-            })
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'done', {
+            detail: { ...baseDetail, matchCount: matches.length },
+            ...(jumpMaterialId ? { materialId: jumpMaterialId } : {}),
+            ...(jumpPage !== undefined ? { page: jumpPage } : {}),
+          })
           return {
             query: q,
             matches,
@@ -909,9 +865,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
             ...(skipped.length > 0 ? { skipped } : {}),
           }
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -921,28 +875,23 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
       'Write one annotation or in-place evidence highlight/region mark in the discussion language. For text or pdf-text anchors, provide quote (omit start/end and rects — host resolves exact positions). For region anchors, provide normalized [0,1] top-left rect {x,y,width,height}. Create standalone in-place evidence marks (text: "", replyTo: [], anchor) and cite their codes in replyTo of your commentary card. Returns id, code, and revision.',
       toolAnnotationInput,
       async (args, ctx) => {
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            { callId, tool: 'add_annotation', detail: { kind: 'add-annotation' } },
-            { kind: 'writing-annotation', annotationIds: [] },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          { callId: ctx.callId, tool: 'add_annotation', detail: { kind: 'add-annotation' } },
+          { kind: 'writing-annotation', annotationIds: [] },
+        )
         try {
-          const created = await deps.store.update(ctx.cwd, ctx.signal, async (record) => {
+          const created = await store.update(ctx.cwd, ctx.signal, async (record) => {
             const canonical = await resolveToolAnchorInput(deps, record, args, ctx.signal, ctx.cwd)
             return addAnnotation(record, canonical, 'model', ctx.turn !== undefined ? { turn: ctx.turn } : undefined)
           })
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(
-              ctx.sessionId,
-              callId,
-              'done',
-              { detail: { kind: 'add-annotation', createdCode: created.code } },
-              { createdId: created.id },
-            )
-          }
+          activity.toolEnd(
+            ctx.sessionId,
+            ctx.callId,
+            'done',
+            { detail: { kind: 'add-annotation', createdCode: created.code } },
+            { createdId: created.id },
+          )
           return {
             id: created.id,
             code: created.code,
@@ -951,9 +900,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
             totalVersions: annotationVersionsOf(created).length,
           }
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -963,20 +910,17 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
       'Append a new immutable version to any annotation by code (A1) or ID using its current revision (earlier versions remain switchable on the card). Omit replyTo or anchor when unchanged; pass anchor: null only to detach an anchor.',
       z.strictObject({ id: refId, revision, annotation: toolAnnotationEditInput }),
       async (args, ctx) => {
-        const preTarget = (await deps.store.read(ctx.cwd, ctx.signal)).annotations.find(
+        const preTarget = (await store.read(ctx.cwd, ctx.signal)).annotations.find(
           (item) => item.id === args.id || item.code === args.id.trim().toUpperCase(),
         )
         const targetCode = preTarget?.code ?? args.id
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            { callId, tool: 'edit_annotation', detail: { kind: 'edit-annotation', targetCode }, ...(preTarget ? { annotationIds: [preTarget.id] } : {}) },
-            { kind: 'editing-annotation', targetCode, annotationIds: preTarget ? [preTarget.id] : [] },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          { callId: ctx.callId, tool: 'edit_annotation', detail: { kind: 'edit-annotation', targetCode }, ...(preTarget ? { annotationIds: [preTarget.id] } : {}) },
+          { kind: 'editing-annotation', targetCode, annotationIds: preTarget ? [preTarget.id] : [] },
+        )
         try {
-          const updated = await deps.store.update(ctx.cwd, ctx.signal, async (record) => {
+          const updated = await store.update(ctx.cwd, ctx.signal, async (record) => {
             const target = resolveAnnotation(record, args.id, args.revision)
             let canonical: AnnotationInput
             if (args.annotation.anchor === undefined) {
@@ -984,10 +928,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
                 ? args.annotation.replyTo.map((ref) => resolveAnnotation(record, ref).id)
                 : [...target.replyTo]
               if (new Set(replyTo).size !== replyTo.length) {
-                throw new WorkbenchError('duplicate-ids', 'replyTo targets must be distinct.')
-              }
-              if (target.anchor === null && !args.annotation.text.trim()) {
-                throw new WorkbenchError('insight-empty', 'An insight needs text or an original position.')
+                throw new WorkbenchError('duplicate-ids', { field: 'replyTo targets' })
               }
               canonical = { text: args.annotation.text, replyTo, anchor: target.anchor }
             } else {
@@ -1012,15 +953,13 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
               { author: 'model', ...(ctx.turn !== undefined ? { turn: ctx.turn } : {}) },
             )
           })
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(
-              ctx.sessionId,
-              callId,
-              'done',
-              { detail: { kind: 'edit-annotation', targetCode: updated.code } },
-              { updatedId: updated.id },
-            )
-          }
+          activity.toolEnd(
+            ctx.sessionId,
+            ctx.callId,
+            'done',
+            { detail: { kind: 'edit-annotation', targetCode: updated.code } },
+            { updatedId: updated.id },
+          )
           return {
             id: updated.id,
             code: updated.code,
@@ -1029,9 +968,7 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
             totalVersions: annotationVersionsOf(updated).length,
           }
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -1041,34 +978,27 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
       'Mark an annotation (by code or ID) for user review, or clear that mark with pending=false. Only the user can delete annotations.',
       z.strictObject({ id: refId, revision, pending: z.boolean().default(true) }),
       async ({ id, revision, pending }, ctx) => {
-        const preTarget = (await deps.store.read(ctx.cwd, ctx.signal)).annotations.find(
+        const preTarget = (await store.read(ctx.cwd, ctx.signal)).annotations.find(
           (item) => item.id === id || item.code === id.trim().toUpperCase(),
         )
         const targetCode = preTarget?.code ?? id
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            { callId, tool: 'mark_annotation_for_deletion', detail: { kind: 'mark-deletion', targetCode, pending }, ...(preTarget ? { annotationIds: [preTarget.id] } : {}) },
-            { kind: 'flagging-deletion', targetCode, pending, annotationIds: preTarget ? [preTarget.id] : [] },
-          )
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          { callId: ctx.callId, tool: 'mark_annotation_for_deletion', detail: { kind: 'mark-deletion', targetCode, pending }, ...(preTarget ? { annotationIds: [preTarget.id] } : {}) },
+          { kind: 'flagging-deletion', targetCode, pending, annotationIds: preTarget ? [preTarget.id] : [] },
+        )
         try {
-          const item = await deps.store.update(ctx.cwd, ctx.signal, (record) => markAnnotationDeletion(record, id, revision, pending))
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(
-              ctx.sessionId,
-              callId,
-              'done',
-              { detail: { kind: 'mark-deletion', targetCode: item.code, pending } },
-              { updatedId: item.id },
-            )
-          }
+          const item = await store.update(ctx.cwd, ctx.signal, (record) => markAnnotationDeletion(record, id, revision, pending))
+          activity.toolEnd(
+            ctx.sessionId,
+            ctx.callId,
+            'done',
+            { detail: { kind: 'mark-deletion', targetCode: item.code, pending } },
+            { updatedId: item.id },
+          )
           return { id: item.id, code: item.code, revision: item.revision, pendingDeletion: item.pendingDeletion }
         } catch (error) {
-          if (deps.activity && ctx.sessionId !== undefined) {
-            deps.activity.toolEnd(ctx.sessionId, callId, 'error', stepError(error))
-          }
+          activity.toolEnd(ctx.sessionId, ctx.callId, 'error', stepError(error))
           throw error
         }
       },
@@ -1078,18 +1008,13 @@ export function createWorkbenchTools(deps: WorkbenchToolsDeps): WorkbenchToolSpe
       'Conclude the response when done. Call this alone after any annotation tools have returned. It is fine to conclude without adding an annotation.',
       empty,
       (_, ctx) => {
-        const callId = ctx.callId ?? randomUUID()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolStart(
-            ctx.sessionId,
-            { callId, tool: 'finish_response', detail: { kind: 'finish-response' } },
-            { kind: 'finishing', annotationIds: [] },
-          )
-        }
-        ctx.concludeTurn?.()
-        if (deps.activity && ctx.sessionId !== undefined) {
-          deps.activity.toolEnd(ctx.sessionId, callId, 'done', { detail: { kind: 'finish-response' } })
-        }
+        activity.toolStart(
+          ctx.sessionId,
+          { callId: ctx.callId, tool: 'finish_response', detail: { kind: 'finish-response' } },
+          { kind: 'finishing', annotationIds: [] },
+        )
+        ctx.concludeTurn()
+        activity.toolEnd(ctx.sessionId, ctx.callId, 'done', { detail: { kind: 'finish-response' } })
         return { completed: true }
       },
     ),

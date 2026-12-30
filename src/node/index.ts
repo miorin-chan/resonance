@@ -1,16 +1,7 @@
-export * from './store.js'
-export * from './materials.js'
-export * from './anchor-resolve.js'
-export * from './pdf-assets.js'
-export * from './pdf-worker-client.js'
-export type {
-  PdfLocateQuoteResult,
-  PdfPageCountResult,
-  PdfPageRequest,
-  PdfPageResult,
-  PdfSearchResult,
-  PdfWorkerCommand,
-  PdfWorkerReply,
-} from './pdf-worker.js'
-export * from './activity.js'
-export * from './tools.js'
+export { Workbench, type SubmissionRequest, type WorkbenchOptions, type WorkbenchSession } from './workbench.js'
+export { createDirectoryBlobStore, type BlobRef, type MaterialBlobStore, type OriginalSource } from './materials.js'
+export type { Responder, ResponseRequest, ResponseTool, ToolAnswer } from './responses.js'
+export type { WorkbenchImage, WorkbenchToolCallContext, WorkbenchToolName, WorkbenchToolSpec } from './tools.js'
+export { defaultWorkbenchFileIO, type WorkbenchFileIO, type WorkbenchStore } from './store.js'
+export type { ActivityTracker } from './activity.js'
+export { readPdfAsset } from './pdf-assets.js'

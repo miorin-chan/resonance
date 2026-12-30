@@ -91,10 +91,6 @@ export function computePdfPageVisibility(
   }
 }
 
-export function shouldRenderPdfTextLayer(renderZoom: number, hasSearchQuery: boolean): boolean {
-  return renderZoom >= 0.5 || hasSearchQuery
-}
-
 export function shouldRenderPdfBitmap(pageScreenWidth: number, hasSearchQuery: boolean): boolean {
   return hasSearchQuery || (Number.isFinite(pageScreenWidth) && pageScreenWidth >= PDF_BITMAP_MIN_SCREEN_WIDTH)
 }

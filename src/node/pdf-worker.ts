@@ -1,15 +1,9 @@
-/** PDF processing runs off the Host event loop in a persistent worker caching parsed documents. */
+/** PDF processing runs off the event loop of the server in a persistent worker caching parsed documents. */
 import { parentPort } from 'node:worker_threads'
 import { getDocumentProxy, renderPageAsImage } from 'unpdf'
 import type { PdfOutlineEntry, Rect } from '../core/contract.js'
 import { findPageSearchMatches, type PdfSearchMatch } from '../core/geometry.js'
 import { locatePdfTextItems, type PdfRawTextItem, type PdfViewportInfo } from './anchor-resolve.js'
-
-export interface PdfPageRequest {
-  readonly bytes: Uint8Array
-  readonly page: number
-  readonly visual: boolean
-}
 
 export type PdfPageResult =
   | {

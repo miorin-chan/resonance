@@ -3,7 +3,7 @@
   "version": "0.1.6",
   "license": "MIT",
   "type": "module",
-  "description": "Isomorphic spatial co-reading canvas, immutable DAG annotation model, PDF/Markdown reader, and workbench engine.",
+  "description": "A canvas on which people and a language model read and annotate together, for any React page with a Node.js server.",
   "keywords": [
     "resonance",
     "co-reading",
@@ -11,9 +11,14 @@
     "annotations",
     "papers",
     "pdf",
+    "markdown",
+    "llm",
+    "tool-calling",
     "react"
   ],
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/node/pdf-worker.js"
+  ],
   "exports": {
     ".": {
       "types": "./dist/core/index.d.ts",
@@ -48,7 +53,7 @@
     "node": "^22.18.0 || >=24.11.0"
   },
   "dependencies": {
-    "@miorin/spatial-canvas": "0.1.1",
+    "@miorin/spatial-canvas": "link:../spatial-canvas",
     "pdfjs-dist": "6.3.289",
     "unpdf": "2.2.2",
     "zod": "4.6.6"
@@ -68,15 +73,22 @@
     "build": "node scripts/build.mts",
     "prepare": "pnpm run build 1>&2",
     "typecheck": "tsc -p tsconfig.json",
-    "test:unit": "node --test",
+    "test:unit": "ulimit -t 60 && ulimit -f 131072 && node --test --test-timeout=60000 --test-force-exit",
     "test": "pnpm run build && pnpm run test:unit",
     "check": "pnpm run build && pnpm run typecheck && pnpm run test:unit && node scripts/build.mts --check"
   },
   "devDependencies": {
     "@types/node": "22.20.5",
     "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "esbuild": "0.28.2",
+    "katex": "0.16.47",
     "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "rehype-katex": "7.0.1",
+    "remark-gfm": "4.0.1",
+    "remark-math": "6.0.0",
     "typescript": "5.7.3"
   },
   "publishConfig": {

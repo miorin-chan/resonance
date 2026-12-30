@@ -26,7 +26,7 @@ export function markdownLabels(t: Translate): MarkdownLabels {
 const ERROR_KEY_BY_CODE: Readonly<Record<WorkbenchErrorCode, WorkbenchKey>> = {
   'workbench-unavailable': 'errWorkbenchUnavailable',
   'owner-only': 'errOwnerOnly',
-  'wrong-preset': 'errWrongPreset',
+  'wrong-session': 'errWrongSession',
   'workspace-required': 'errWorkspaceRequired',
   'material-not-found': 'errMaterialNotFound',
   'material-source-missing': 'errMaterialSourceMissing',

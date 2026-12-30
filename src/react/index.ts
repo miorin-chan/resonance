@@ -1,12 +1,7 @@
-export * from './primitives.js'
-export * from './canvas-style.js'
-export * from './activity-store.js'
-export * from './pdf-runtime.js'
-export * from './AnnotationIndex.js'
-export * from './SelectionBar.js'
-export * from './MaterialsBackupPanel.js'
-export * from './ReaderToolbar.js'
-export * from './ResonanceOverlay.js'
-export * from './AnnotationNode.js'
-export * from './ReaderFrame.js'
-export * from './ResonanceCanvas.js'
+export { ResonanceCanvas, type ResonanceCanvasProps } from './ResonanceCanvas.js'
+export { removeCanvasStyles } from './canvas-style.js'
+export type { ResonanceStyle, ResonanceTheme } from './theme.js'
+export type {
+  ButtonProps, FileTypeIconProps, IconComponent, IconProps, ImageLightboxLabels, ImageLightboxProps, MarkdownTextProps,
+  ResonancePrimitives, StateDotProps, StateDotState, TextShimmerProps, TooltipProps,
+} from './primitives.js'

@@ -43,7 +43,7 @@ async function fetchPdfRuntime(readPdfAsset: WorkbenchApi['readPdfAsset']): Prom
   ])
   const blobUrl = URL.createObjectURL(new Blob([displayBytes], { type: 'text/javascript' }))
   try {
-    const mod = (await import(/* @vite-ignore */ blobUrl)) as PdfJsModule
+    const mod = (await import(/* webpackIgnore: true */ /* @vite-ignore */ blobUrl)) as PdfJsModule
     return {
       pdfjs: {
         AnnotationMode: mod.AnnotationMode,

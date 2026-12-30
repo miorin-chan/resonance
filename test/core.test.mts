@@ -3,38 +3,50 @@ import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { buildSummonPrompt, CO_READER_SYSTEM_PROMPT } from '../dist/core/context.js'
 import {
-  activeAnnotationVersionOf, ANNOTATION_BODY_SOFT_MAX_HEIGHT, ANNOTATION_CARD_MIN_HEIGHT, ANNOTATION_CARD_WIDTH,
-  ANNOTATION_CARD_WIDTH_READING, ANNOTATION_CARD_WIDTH_WIDE, ANNOTATION_MAX_SIZE, ANNOTATION_MIN_SIZE,
-  annotationVersionsOf, applyWatchEvent, hiddenExpandedArticleAnnotationIds, isInPlaceAnchorAnnotation, MAX_REASONING_CHARS,
-  READER_MAX_SIZE, READER_MIN_SIZE, sameActivityFocus, sameAnnotation, sameInputFailure, sameMaterialSummary,
-  annotation as annotationSchema, watchEvent, buildSummonPrompt, CO_READER_SYSTEM_PROMPT,
-  addAnnotation, addMaterial, applyLayout, deleteAnnotation, editAnnotation, emptyRecord,
-  moveAnnotation, moveMaterial, presentAnnotation, presentMaterial, replaceMaterial, resizeAnnotation, resizeMaterial,
+  activeAnnotationVersionOf, type Annotation, ANNOTATION_BODY_SOFT_MAX_HEIGHT, ANNOTATION_CARD_MIN_HEIGHT,
+  ANNOTATION_CARD_WIDTH, ANNOTATION_CARD_WIDTH_READING, ANNOTATION_CARD_WIDTH_WIDE, ANNOTATION_MAX_SIZE,
+  ANNOTATION_MIN_SIZE, annotationVersionsOf, applyWatchEvent, hiddenExpandedArticleAnnotationIds,
+  isInPlaceAnchorAnnotation, MAX_REASONING_CHARS, READER_MAX_SIZE, READER_MIN_SIZE, sameActivityFocus, sameAnnotation,
+  sameInputFailure, sameMaterialSummary, type WorkbenchSnapshot,
+} from '../dist/core/contract.js'
+import { WORKBENCH_ERROR_CODES, WorkbenchError } from '../dist/core/errors.js'
+import {
+  formatErrorCode, formatFocus, formatInputError, formatRunFailure, formatStep, formatWorkbenchError, markdownLabels,
+} from '../dist/core/format.js'
+import {
+  anchorWorldRect, ANNOTATION_LOD_MIN_ZOOM, buildReplyEdges, computePdfCanvasDimensions, computePdfPageLayout,
+  computePdfPageVisibility, computePdfProgressivePreviewDimensions, descendantIdsOf, effectivePdfRenderZoom,
+  filterAnnotations, findPageSearchMatches, findTextAnchorMatch, findTextSearchMatches,
+  findUpstreamMaterialAnchorAnnotation, lineageOf, type MaterialAnchorGeometry, PDF_MAX_CANVAS_AXIS,
+  PDF_MAX_CANVAS_PIXELS, PDF_PROGRESSIVE_PASS_MIN_PIXELS, shouldMountPdfTextLayer, shouldRenderAnnotationBody,
+  shouldRenderPdfBitmap,
+} from '../dist/core/geometry.js'
+import {
+  addAnnotation, addMaterial, applyLayout, deleteAnnotation, editAnnotation, emptyRecord, moveAnnotation,
+  moveMaterial, presentAnnotation, presentMaterial, replaceMaterial, resizeAnnotation, resizeMaterial,
   resolveAnnotation, resolveMaterial, selectAnnotationVersion,
-  resolveInlinePresentation,
-  anchorWorldRect, ANNOTATION_LOD_MIN_ZOOM, buildReplyEdges,
-  computePdfCanvasDimensions, computePdfPageLayout, computePdfPageVisibility,
-  computePdfProgressivePreviewDimensions, descendantIdsOf, effectivePdfRenderZoom, filterAnnotations,
-  findPageSearchMatches, findTextAnchorMatch, findTextSearchMatches, findUpstreamMaterialAnchorAnnotation, lineageOf,
-  PDF_MAX_CANVAS_AXIS, PDF_MAX_CANVAS_PIXELS, PDF_PROGRESSIVE_PASS_MIN_PIXELS, shouldMountPdfTextLayer,
-  shouldRenderAnnotationBody, shouldRenderPdfBitmap, shouldRenderPdfTextLayer,
+} from '../dist/core/graph.js'
+import { resolveInlinePresentation } from '../dist/core/inline.js'
+import { createTranslator, LABELS, type WorkbenchKey } from '../dist/core/labels.js'
+import {
   annotationWidthOf, computeTidyLayout, defaultAnnotationWidth, estimateAnnotationHeight, hasWideMarkdownStructure,
   occupiedBoxes, overlaps, resolveReaderOverlaps, snapAnnotationWidth,
+} from '../dist/core/layout.js'
+import {
   applyResolvedMentions, mentionFallbackPaths, scanFileMentions, trimTrailingMentionPunctuation,
-  createTranslator, formatErrorCode, formatFocus, formatInputError, formatRunFailure, formatStep,
-  formatWorkbenchError, LABELS, markdownLabels, toolOnly, WORKBENCH_ERROR_CODES, WorkbenchError,
-  type Annotation, type MaterialAnchorGeometry, type ToolOnlyStreamChunk, type WorkbenchKey, type WorkbenchRecord, type WorkbenchSnapshot,
-} from '../dist/core/index.js'
+} from '../dist/core/mentions.js'
+import { annotation as annotationSchema, mutation, watchEvent, type WorkbenchRecord } from '../dist/core/schema.js'
+import { describeOriginal } from '../dist/node/materials.js'
 import type { Box } from '@miorin/spatial-canvas'
-import { describeFile, describeImage } from '../dist/node/index.js'
 
 const insight = (text: string, replyTo: readonly string[] = []) => ({ text, replyTo, anchor: null })
 
 test('dual IDs increment monotonically and never reuse deleted codes', () => {
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'paper.pdf', bytes: 128, attachmentId: 'att-1' }))
-  const m2 = addMaterial(record, describeFile({ name: 'notes.md', bytes: 64, attachmentId: 'att-2' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'paper.pdf', bytes: 128, attachmentId: 'att-1' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'notes.md', bytes: 64, attachmentId: 'att-2' }))
   assert.equal(m1.code, 'M1')
   assert.equal(m2.code, 'M2')
   assert.equal(resolveMaterial(record, 'm1').id, m1.id)
@@ -56,8 +68,8 @@ test('dual IDs increment monotonically and never reuse deleted codes', () => {
 
 test('DAG validation rejects self-reply, missing targets, cycles, and format mismatches', () => {
   const record = emptyRecord()
-  const md = addMaterial(record, describeFile({ name: 'readme.md', bytes: 40, attachmentId: 'att-md' }))
-  const img = addMaterial(record, describeFile({ name: 'fig.png', bytes: 40, attachmentId: 'att-img' }))
+  const md = addMaterial(record, describeOriginal({ name: 'readme.md', bytes: 40, attachmentId: 'att-md' }))
+  const img = addMaterial(record, describeOriginal({ name: 'fig.png', bytes: 40, attachmentId: 'att-img' }))
 
   const textAnchor = {
     text: 'Comment on markdown',
@@ -118,8 +130,8 @@ test('cards covered by a grown reader move below it, while pinned and clear card
 
 test('spatial layout avoids overlaps, cascades replies, respects pinned coordinates, and syncs collapse/expand', () => {
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'first.pdf', bytes: 100, attachmentId: 'att-1' }))
-  const m2 = addMaterial(record, describeFile({ name: 'second.md', bytes: 100, attachmentId: 'att-2' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'first.pdf', bytes: 100, attachmentId: 'att-1' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'second.md', bytes: 100, attachmentId: 'att-2' }))
 
   assert.ok(m2.layout.x >= m1.layout.x + m1.layout.width + 400)
 
@@ -218,9 +230,25 @@ test('spatial layout avoids overlaps, cascades replies, respects pinned coordina
   }
 })
 
+test('a canvas takes hundreds of originals and notes, and arranges them', () => {
+  const record = emptyRecord()
+  for (let index = 0; index < 120; index++) {
+    addMaterial(record, describeOriginal({ name: `${index}.pdf`, bytes: 1, attachmentId: `att-${index}` }))
+  }
+  const boxes = record.materials.map(({ layout }) => layout)
+  assert.ok(boxes.every(({ x, y }) => Math.abs(x) <= 100_000 && Math.abs(y) <= 100_000), 'inside of what a record may hold')
+  assert.equal(new Set(boxes.map(({ x, y }) => `${x} ${y}`)).size, boxes.length)
+  const place = { x: 0, y: 0, pinned: false }
+  assert.equal(mutation.safeParse({
+    kind: 'applyLayout',
+    materials: boxes.map(() => ({ ...place, materialId: randomUUID() })),
+    annotations: Array.from({ length: 2_000 }, () => ({ ...place, id: randomUUID() })),
+  }).success, true)
+})
+
 test('buildSummonPrompt includes selected annotations, direct upstream/downstream context, and material catalog', () => {
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'attention.pdf', bytes: 2048, attachmentId: 'att-pdf' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'attention.pdf', bytes: 2048, attachmentId: 'att-pdf' }))
   const parent = addAnnotation(record, {
     text: 'Parent observation on equation 1',
     replyTo: [],
@@ -266,7 +294,7 @@ test('reply edges mark lineage, low zoom drops card bodies, and lineage follows 
   assert.equal(shouldRenderAnnotationBody(ANNOTATION_LOD_MIN_ZOOM, false, false), true)
 
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'paper.pdf', bytes: 100, attachmentId: 'att' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'paper.pdf', bytes: 100, attachmentId: 'att' }))
   const a1 = addAnnotation(record, {
     text: 'Root',
     replyTo: [],
@@ -291,7 +319,7 @@ test('reply edges mark lineage, low zoom drops card bodies, and lineage follows 
   assert.equal(descendantIdsOf(a3.id, record.annotations).size, 0)
 
   // findUpstreamMaterialAnchorAnnotation resolves multi-hop paths, skips article-only anchors, and breaks equal-depth ties nearest referenceY
-  const m2 = addMaterial(record, describeFile({ name: 'second.pdf', bytes: 100, attachmentId: 'att2' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'second.pdf', bytes: 100, attachmentId: 'att2' }))
   const m1MarkNear = addAnnotation(record, { text: '', replyTo: [], anchor: { kind: 'pdf-text', materialId: m1.id, page: 1, quote: 'hello', rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.04 }] } }, 'user')
   const m1MarkFar = addAnnotation(record, { text: '', replyTo: [], anchor: { kind: 'pdf-text', materialId: m1.id, page: 5, quote: 'world', rects: [{ x: 0.1, y: 0.2, width: 0.2, height: 0.04 }] } }, 'user')
   const m2Bridge = addAnnotation(record, { text: 'Bridge via m2', replyTo: [m1MarkNear.id], anchor: { kind: 'pdf-text', materialId: m2.id, page: 1, quote: 'Reference', rects: [{ x: 0.1, y: 0.1, width: 0.2, height: 0.04 }] } }, 'model')
@@ -371,13 +399,14 @@ test('reply edges mark lineage, low zoom drops card bodies, and lineage follows 
 })
 
 test('scanFileMentions and applyResolvedMentions handle standalone, inline, quoted, and ignored mentions', () => {
-  const sample = 'Mail user@example.com @[Prev](dsh-session:123) @dir/ @"docs/my notes.md" @paper.pdf'
+  const sample = 'Mail user@example.com @[Prev](session:123) @dir/ @"docs/my notes.md" @paper.pdf @[draft](v2).pdf'
   const scanned = scanFileMentions(sample)
   assert.deepEqual(
     scanned.map((m) => ({ path: m.path, quoted: m.quoted })),
     [
       { path: 'docs/my notes.md', quoted: true },
       { path: 'paper.pdf', quoted: false },
+      { path: '[draft](v2).pdf', quoted: false },
     ],
   )
   assert.equal(trimTrailingMentionPunctuation('paper.pdf，'), 'paper.pdf')
@@ -423,13 +452,8 @@ test('scanFileMentions and applyResolvedMentions handle standalone, inline, quot
 
 test('replaceMaterial swaps payload in place and preserves container identity, layout, and annotations across formats', () => {
   const record = emptyRecord()
-  const imgDraft = describeImage({
-    attachmentId: 'att-img' as any,
-    name: 'diagram.png',
-    mediaType: 'image/png',
-    bytes: 512,
-    width: 400,
-    height: 300,
+  const imgDraft = describeOriginal({
+    attachmentId: 'att-img', name: 'diagram.png', bytes: 512, image: { mediaType: 'image/png', width: 400, height: 300 },
   })
   const m1 = addMaterial(record, imgDraft)
   moveMaterial(record, m1.id, 620, 340)
@@ -445,7 +469,7 @@ test('replaceMaterial swaps payload in place and preserves container identity, l
   const articleIdBefore = m1.articleAnnotationId
 
   // Replace normalized image with a PDF payload
-  const pdfDraft = describeFile({ name: 'revised.pdf', bytes: 2048, attachmentId: 'att-pdf-2' })
+  const pdfDraft = describeOriginal({ name: 'revised.pdf', bytes: 2048, attachmentId: 'att-pdf-2' })
   const replaced = replaceMaterial(record, m1.id, pdfDraft)
   assert.equal(replaced.id, m1.id)
   assert.equal(replaced.code, 'M1')
@@ -461,7 +485,7 @@ test('replaceMaterial swaps payload in place and preserves container identity, l
   assert.equal(record.nextMaterialSeq, seqBefore)
 
   // Replace PDF payload with a Markdown file and verify unchanged incompatible anchors stay editable
-  const mdDraft = describeFile({ name: 'notes.md', bytes: 128, attachmentId: 'att-md-3' })
+  const mdDraft = describeOriginal({ name: 'notes.md', bytes: 128, attachmentId: 'att-md-3' })
   replaceMaterial(record, 'M1', mdDraft)
   assert.equal(m1.format, 'markdown')
 
@@ -484,22 +508,17 @@ test('replaceMaterial swaps payload in place and preserves container identity, l
   )
 
   // Replacing with a normalized image restores the image metadata
-  replaceMaterial(record, m1.id, describeImage({
-    attachmentId: 'att-img-4' as any,
-    name: 'reupload.webp',
-    mediaType: 'image/webp',
-    bytes: 600,
-    width: 800,
-    height: 600,
+  replaceMaterial(record, m1.id, describeOriginal({
+    attachmentId: 'att-img-4', name: 'reupload.webp', bytes: 600, image: { mediaType: 'image/webp', width: 800, height: 600 },
   }))
   assert.deepEqual(m1.image, { mediaType: 'image/webp', width: 800, height: 600 })
 })
 
 test('in-place anchor annotations, unrolled PDF geometry, readable top focus, and region summon coordinates', () => {
   const record = emptyRecord()
-  const pdf = addMaterial(record, describeFile({ name: 'paper.pdf', bytes: 4096, attachmentId: 'att-pdf' }))
-  const img = addMaterial(record, describeFile({ name: 'chart.png', bytes: 512, attachmentId: 'att-img' }))
-  const md = addMaterial(record, describeFile({ name: 'notes.md', bytes: 128, attachmentId: 'att-md' }))
+  const pdf = addMaterial(record, describeOriginal({ name: 'paper.pdf', bytes: 4096, attachmentId: 'att-pdf' }))
+  const img = addMaterial(record, describeOriginal({ name: 'chart.png', bytes: 512, attachmentId: 'att-img' }))
+  const md = addMaterial(record, describeOriginal({ name: 'notes.md', bytes: 128, attachmentId: 'att-md' }))
 
   const pdfHighlight = addAnnotation(record, {
     text: '',
@@ -601,10 +620,6 @@ test('in-place anchor annotations, unrolled PDF geometry, readable top focus, an
   assert.equal(effectivePdfRenderZoom(Number.NaN), 1)
   assert.equal(effectivePdfRenderZoom(0), 1)
   assert.equal(effectivePdfRenderZoom(-1), 1)
-  assert.equal(shouldRenderPdfTextLayer(0.25, false), false)
-  assert.equal(shouldRenderPdfTextLayer(0.35, false), false)
-  assert.equal(shouldRenderPdfTextLayer(0.35, true), true)
-  assert.equal(shouldRenderPdfTextLayer(0.5, false), true)
 
   // Distance-based PDF LOD and lazy single-page TextLayer
   assert.equal(shouldRenderPdfBitmap(200, false), false)
@@ -759,7 +774,7 @@ function assertNoTidyOverlaps(
 
 test('tidy layout aligns replies to in-place highlights with materialGeometries and falls back monotonically without geometries', () => {
   const record = emptyRecord()
-  const pdf = addMaterial(record, describeFile({ name: 'long-paper.pdf', bytes: 8192, attachmentId: 'att-long' }))
+  const pdf = addMaterial(record, describeOriginal({ name: 'long-paper.pdf', bytes: 8192, attachmentId: 'att-long' }))
 
   const pageLayout = computePdfPageLayout(
     Array.from({ length: 10 }, () => ({ width: 600, height: 800 })),
@@ -824,9 +839,9 @@ test('tidy layout aligns replies to in-place highlights with materialGeometries 
 test('tidy layout adapts inter-material width, compacts unannotated materials, and places synthesis zone downstream', () => {
   // 3 unannotated expanded materials sit compactly at 96px gap
   const compactRecord = emptyRecord()
-  const u1 = addMaterial(compactRecord, describeFile({ name: 'a.pdf', bytes: 100, attachmentId: 'u1' }))
-  const u2 = addMaterial(compactRecord, describeFile({ name: 'b.pdf', bytes: 100, attachmentId: 'u2' }))
-  const u3 = addMaterial(compactRecord, describeFile({ name: 'c.pdf', bytes: 100, attachmentId: 'u3' }))
+  const u1 = addMaterial(compactRecord, describeOriginal({ name: 'a.pdf', bytes: 100, attachmentId: 'u1' }))
+  const u2 = addMaterial(compactRecord, describeOriginal({ name: 'b.pdf', bytes: 100, attachmentId: 'u2' }))
+  const u3 = addMaterial(compactRecord, describeOriginal({ name: 'c.pdf', bytes: 100, attachmentId: 'u3' }))
   const compactPlan = computeTidyLayout(compactRecord)
   const compactBoxes = assertNoTidyOverlaps(compactRecord, compactPlan)
   assert.equal(compactBoxes.get(`mat:${u2.id}`)!.x, compactBoxes.get(`mat:${u1.id}`)!.x + u1.layout.width + 96)
@@ -835,8 +850,8 @@ test('tidy layout adapts inter-material width, compacts unannotated materials, a
   // M1 with a 3-layer reply chain off an in-place highlight dynamically pushes M2 past its deepest column;
   // synthesis S1 -> S2 flows downstream
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'paper1.md', bytes: 200, attachmentId: 'att-m1' }))
-  const m2 = addMaterial(record, describeFile({ name: 'paper2.md', bytes: 200, attachmentId: 'att-m2' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'paper1.md', bytes: 200, attachmentId: 'att-m1' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'paper2.md', bytes: 200, attachmentId: 'att-m2' }))
   const h1 = addAnnotation(record, {
     text: '',
     replyTo: [],
@@ -871,9 +886,9 @@ test('tidy layout adapts inter-material width, compacts unannotated materials, a
 
 test('tidy layout stacks collapsed material clusters without overlap and keeps standalone notes near top-right', () => {
   const record = emptyRecord()
-  const tallPdf = addMaterial(record, describeFile({ name: 'tall.pdf', bytes: 4096, attachmentId: 'att-tall' }))
-  const c1 = addMaterial(record, describeFile({ name: 'ref1.pdf', bytes: 200, attachmentId: 'att-c1' }))
-  const c2 = addMaterial(record, describeFile({ name: 'ref2.pdf', bytes: 200, attachmentId: 'att-c2' }))
+  const tallPdf = addMaterial(record, describeOriginal({ name: 'tall.pdf', bytes: 4096, attachmentId: 'att-tall' }))
+  const c1 = addMaterial(record, describeOriginal({ name: 'ref1.pdf', bytes: 200, attachmentId: 'att-c1' }))
+  const c2 = addMaterial(record, describeOriginal({ name: 'ref2.pdf', bytes: 200, attachmentId: 'att-c2' }))
   presentMaterial(record, c1.id, 'collapsed', 'Reference 1 summary')
   presentMaterial(record, c2.id, 'collapsed', 'Reference 2 summary')
 
@@ -937,7 +952,7 @@ test('tidy layout minimizes edge crossings, preserves diamond symmetry, and hand
   // Crossing minimization on scrambled creation order:
   // Top in-place anchor -> ct0 -> ct1 (created AFTER cb1), Bottom in-place anchor -> cb0 -> cb1 (created BEFORE ct1)
   const cross = emptyRecord()
-  const m = addMaterial(cross, describeFile({ name: 'doc.md', bytes: 100, attachmentId: 'att-cross' }))
+  const m = addMaterial(cross, describeOriginal({ name: 'doc.md', bytes: 100, attachmentId: 'att-cross' }))
   const ht0 = addAnnotation(cross, {
     text: '',
     replyTo: [],
@@ -958,10 +973,10 @@ test('tidy layout minimizes edge crossings, preserves diamond symmetry, and hand
 
   // Mixed stress graph with 50+ annotations across expanded PDFs, collapsed materials, in-place marks, synthesis, and standalones
   const stress = emptyRecord()
-  const sm1 = addMaterial(stress, describeFile({ name: 'm1.pdf', bytes: 5000, attachmentId: 's-m1' }))
-  const sm2 = addMaterial(stress, describeFile({ name: 'm2.pdf', bytes: 5000, attachmentId: 's-m2' }))
-  const sc1 = addMaterial(stress, describeFile({ name: 'c1.md', bytes: 500, attachmentId: 's-c1' }))
-  const sc2 = addMaterial(stress, describeFile({ name: 'c2.md', bytes: 500, attachmentId: 's-c2' }))
+  const sm1 = addMaterial(stress, describeOriginal({ name: 'm1.pdf', bytes: 5000, attachmentId: 's-m1' }))
+  const sm2 = addMaterial(stress, describeOriginal({ name: 'm2.pdf', bytes: 5000, attachmentId: 's-m2' }))
+  const sc1 = addMaterial(stress, describeOriginal({ name: 'c1.md', bytes: 500, attachmentId: 's-c1' }))
+  const sc2 = addMaterial(stress, describeOriginal({ name: 'c2.md', bytes: 500, attachmentId: 's-c2' }))
   presentMaterial(stress, sc1.id, 'collapsed', 'Collapsed 1')
   presentMaterial(stress, sc2.id, 'collapsed', 'Collapsed 2')
 
@@ -1007,7 +1022,7 @@ test('tidy layout minimizes edge crossings, preserves diamond symmetry, and hand
 
   // placeNewAnnotation replying to an in-place highlight on an expanded material lands in column 0 beside it
   const fresh = emptyRecord()
-  const fm = addMaterial(fresh, describeFile({ name: 'paper.pdf', bytes: 1000, attachmentId: 'att-f' }))
+  const fm = addMaterial(fresh, describeOriginal({ name: 'paper.pdf', bytes: 1000, attachmentId: 'att-f' }))
   const inPlace = addAnnotation(fresh, {
     text: '',
     replyTo: [],
@@ -1019,9 +1034,9 @@ test('tidy layout minimizes edge crossings, preserves diamond symmetry, and hand
 
 test('visible card anchors do not participate in tidy layout or pull reply chains across zones', () => {
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'tall.pdf', bytes: 4096, attachmentId: 'att-m1' }))
-  const m2 = addMaterial(record, describeFile({ name: 'other.md', bytes: 512, attachmentId: 'att-m2' }))
-  const c1 = addMaterial(record, describeFile({ name: 'collapsed.md', bytes: 256, attachmentId: 'att-c1' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'tall.pdf', bytes: 4096, attachmentId: 'att-m1' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'other.md', bytes: 512, attachmentId: 'att-m2' }))
+  const c1 = addMaterial(record, describeOriginal({ name: 'collapsed.md', bytes: 256, attachmentId: 'att-c1' }))
   presentMaterial(record, c1.id, 'collapsed', 'Collapsed ref')
 
   const matHeights = new Map([[m1.id, 10_000], [m2.id, 880]])
@@ -1078,7 +1093,7 @@ test('visible card anchors do not participate in tidy layout or pull reply chain
 
 test('annotation resize clamps bounds, preserves shape across moves and collapse/expand, and informs placement & tidy layout', () => {
   const record = emptyRecord()
-  const mat = addMaterial(record, describeFile({ name: 'paper.pdf', bytes: 1024, attachmentId: 'att-resize' }))
+  const mat = addMaterial(record, describeOriginal({ name: 'paper.pdf', bytes: 1024, attachmentId: 'att-resize' }))
   presentMaterial(record, mat.id, 'collapsed', 'Article summary')
   const article = resolveAnnotation(record, mat.articleAnnotationId!)
 
@@ -1268,7 +1283,7 @@ test('watchEvent schema and applyWatchEvent handle snapshot, session transitions
     }).success,
     true,
   )
-  assert.equal(watchEvent.safeParse({ kind: 'reasoning-delta', runId, delta: 'abc', focus: null }).success, true)
+  assert.equal(watchEvent.safeParse({ kind: 'reasoning-delta', runId, delta: 'abc' }).success, true)
 
   // Reject malformed WatchEvent payloads
   assert.equal(watchEvent.safeParse({ kind: 'reasoning-delta', runId: 'not-a-uuid', delta: 'abc' }).success, false)
@@ -1307,10 +1322,9 @@ test('watchEvent schema and applyWatchEvent handle snapshot, session transitions
     kind: 'reasoning-delta',
     runId,
     delta: 'ghij',
-    focus: { kind: 'finishing', annotationIds: [annId] },
   }, 8)!
   assert.equal(afterDelta2.activity.reasoning, 'cdefghij')
-  assert.deepEqual(afterDelta2.activity.focus, { kind: 'finishing', annotationIds: [annId] })
+  assert.deepEqual(afterDelta2.activity.focus, { kind: 'thinking', annotationIds: [] })
   assert.equal(MAX_REASONING_CHARS, 24_000)
 
   // Stale runId reasoning-delta is ignored
@@ -1330,7 +1344,7 @@ test('watchEvent schema and applyWatchEvent handle snapshot, session transitions
 test('tidy layout preserves vertical order across uneven-depth threads, locked L0 co-parents, and real crossing swaps', () => {
   const buildPdfWorkbench = (pagesCount = 5) => {
     const record = emptyRecord()
-    const pdf = addMaterial(record, describeFile({ name: 'paper.pdf', bytes: 8192, attachmentId: 'att-uneven' }))
+    const pdf = addMaterial(record, describeOriginal({ name: 'paper.pdf', bytes: 8192, attachmentId: 'att-uneven' }))
     const pageLayout = computePdfPageLayout(
       Array.from({ length: pagesCount }, () => ({ width: 600, height: 800 })),
       pdf.layout.width,
@@ -1469,8 +1483,8 @@ test('tidy layout preserves vertical order across uneven-depth threads, locked L
 
 test('inline annotation presentation resolves fan-out, chains, diamonds, fallbacks, and decouples layout and edges', () => {
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'paper-1.pdf', bytes: 8192, attachmentId: 'att-inline-1' }))
-  const m2 = addMaterial(record, describeFile({ name: 'paper-2.md', bytes: 1024, attachmentId: 'att-inline-2' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'paper-1.pdf', bytes: 8192, attachmentId: 'att-inline-1' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'paper-2.md', bytes: 1024, attachmentId: 'att-inline-2' }))
 
   const pageLayout = computePdfPageLayout(
     Array.from({ length: 4 }, () => ({ width: 600, height: 800 })),
@@ -1671,8 +1685,8 @@ test('findTextSearchMatches, filterAnnotations extensions, and search activity s
   assert.equal(wrappedPdfHits[0]!.snippet.isWellFormed(), true)
 
   const record = emptyRecord()
-  const m1 = addMaterial(record, describeFile({ name: 'alpha.pdf', bytes: 100, attachmentId: 'att-a' }))
-  const m2 = addMaterial(record, describeFile({ name: 'beta.md', bytes: 80, attachmentId: 'att-b' }))
+  const m1 = addMaterial(record, describeOriginal({ name: 'alpha.pdf', bytes: 100, attachmentId: 'att-a' }))
+  const m2 = addMaterial(record, describeOriginal({ name: 'beta.md', bytes: 80, attachmentId: 'att-b' }))
   const a1 = addAnnotation(record, { text: 'Alpha claim', replyTo: [], anchor: { kind: 'article', materialId: m1.id } }, 'user', { now: 1 })
   const a2 = addAnnotation(record, { text: 'Alpha rebuttal', replyTo: [a1.id], anchor: { kind: 'article', materialId: m1.id } }, 'model', { now: 2 })
   a2.pendingDeletion = true
@@ -1799,7 +1813,7 @@ test('findTextSearchMatches, filterAnnotations extensions, and search activity s
 
 test('immutable annotation versions append on edit, switch safely, reject cycles/missing versions, and stay legacy-compatible', () => {
   const record = emptyRecord()
-  const md = addMaterial(record, describeFile({ name: 'notes.md', bytes: 64, attachmentId: 'att-md' }))
+  const md = addMaterial(record, describeOriginal({ name: 'notes.md', bytes: 64, attachmentId: 'att-md' }))
 
   // 1. addAnnotation creates v1; editAnnotation appends immutable v2 and v3 with distinct authors/turns
   const a1 = addAnnotation(record, insight('Initial intuition'), 'user', { now: 100 })
@@ -1999,8 +2013,8 @@ test('eight-locale dictionaries stay synchronized and formatters localize states
   const zh = createTranslator('zh-CN')
   const en = createTranslator('en-US')
   const fallback = createTranslator('xx-UNKNOWN')
-  assert.equal(fallback('tab'), LABELS.en.tab)
-  assert.equal(zh('tab'), '共鸣')
+  assert.equal(fallback('emptyCanvasTitle'), LABELS.en.emptyCanvasTitle)
+  assert.equal(zh('emptyCanvasTitle'), '共鸣画布')
   assert.equal(CO_READER_SYSTEM_PROMPT.includes('finish_response'), true)
 
   assert.equal(formatFocus({ kind: 'thinking', annotationIds: [] }, zh), '思考中…')
@@ -2037,57 +2051,23 @@ test('eight-locale dictionaries stay synchronized and formatters localize states
   assert.equal(formatErrorCode('annotation-version-not-found', undefined, zh), '该批注版本不存在。')
 
   for (const code of WORKBENCH_ERROR_CODES) {
-    const err = new WorkbenchError(code, 'raw', { max: 12, pages: 5 })
+    const err = new WorkbenchError(code, { max: 12, pages: 5, field: 'IDs' })
+    assert.doesNotMatch(err.message, /[{}]/)
     const formatted = formatWorkbenchError(err, 'annotationError', zh)
     assert.ok(!/^[A-Za-z0-9\s.,!?'"-]+$/.test(formatted), `Error code ${code} fell back to ASCII/English: ${formatted}`)
   }
 
-  assert.equal(
-    formatWorkbenchError(new Error('This annotation has changed. Review its latest revision.'), 'annotationError', zh),
-    '该批注已被修改，请先查看最新版本。',
-  )
-  assert.equal(
-    formatWorkbenchError(new Error('This PDF has 4 pages.'), 'annotationError', zh),
-    '该 PDF 共有 4 页。',
-  )
+  // An error that has come over a connection is known by its code, and never by its words.
+  const { code, params, message } = new WorkbenchError('pdf-page-out-of-range', { pages: 4 })
+  assert.equal(message, 'This PDF has 4 pages.')
+  assert.equal(formatWorkbenchError(JSON.parse(JSON.stringify({ code, params })), 'annotationError', zh), '该 PDF 共有 4 页。')
+  assert.equal(formatWorkbenchError(new Error(message), 'annotationError', zh), '无法保存批注。 (This PDF has 4 pages.)')
+  assert.equal(formatWorkbenchError({ code: 'toString', message }, 'annotationError', zh), formatWorkbenchError(null, 'annotationError', zh))
   assert.equal(markdownLabels(zh), markdownLabels(zh))
   assert.notEqual(markdownLabels(zh), markdownLabels((k) => k))
 })
 
-test('toolOnly strips text blocks, aligns replayState blocks, and rejects empty tool turns', async () => {
-  async function* fromArray(items: readonly ToolOnlyStreamChunk[]): AsyncIterable<ToolOnlyStreamChunk> {
-    for (const item of items) yield item
-  }
-
-  const kept: ToolOnlyStreamChunk[] = []
-  for await (const chunk of toolOnly(fromArray([
-    { type: 'block-start', index: 0, blockType: 'text' },
-    { type: 'text-delta', index: 0, text: 'leaked prose' },
-    { type: 'block-end', index: 0, block: { type: 'text' } },
-    { type: 'block-start', index: 1, blockType: 'tool-call' },
-    { type: 'block-end', index: 1, block: { type: 'tool-call' } },
-    { type: 'finish', reason: { kind: 'tool-calls' }, replayState: { blocks: ['t0', 'tc1'] } },
-  ]))) {
-    kept.push(chunk)
-  }
-  assert.equal(kept.length, 3)
-  const finish = kept[2] as Extract<ToolOnlyStreamChunk, { readonly type: 'finish' }>
-  assert.deepEqual(finish.replayState, { blocks: ['tc1'] })
-
-  await assert.rejects(async () => {
-    for await (const _chunk of toolOnly(fromArray([
-      { type: 'block-start', index: 0, blockType: 'text' },
-      { type: 'text-delta', index: 0, text: 'only text' },
-      { type: 'block-end', index: 0, block: { type: 'text' } },
-      { type: 'finish', reason: { kind: 'stop' } },
-    ]))) {
-      // consume
-    }
-  }, (error: unknown) => error instanceof WorkbenchError && error.code === 'no-tool-calls')
-})
-
-test('built dist artifacts stay free of DSH dependencies and ambient Node type leakage', () => {
-  const distDir = resolve(import.meta.dirname, '../dist')
+test('sources and artifacts name no host, and browser artifacts stay free of Node', () => {
   const walk = (dir: string, out: string[] = []): string[] => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name)
@@ -2096,11 +2076,11 @@ test('built dist artifacts stay free of DSH dependencies and ambient Node type l
     }
     return out
   }
-  const files = walk(distDir)
-  assert.ok(files.length > 0, 'dist/ must contain compiled artifacts')
-  for (const file of files) {
+  const files = ['../src', '../dist', '../examples'].map((dir) => walk(resolve(import.meta.dirname, dir)))
+  assert.ok(files.every((found) => found.length > 0), 'src/, dist/ and examples/ must contain files')
+  for (const file of files.flat()) {
     const content = readFileSync(file, 'utf8')
-    assert.equal(content.includes('@deepseek-ai/'), false, `Unexpected DSH reference in ${file}`)
+    assert.doesNotMatch(content, /deepseek|\bds[hw]?\b/i, `Unexpected host name in ${file}`)
     if (file.endsWith('.d.ts') && (file.includes('/core/') || file.includes('/react/'))) {
       assert.equal(
         content.includes('/// <reference types="node"'),

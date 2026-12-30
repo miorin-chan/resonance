@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import {
   ANNOTATION_MAX_SIZE, ANNOTATION_MIN_SIZE, BYTE_LIMIT, MAX_QUOTE, MAX_TEXT, READER_MAX_SIZE, READER_MIN_SIZE,
-  type AnnotationCode, type MaterialCode,
+  type AnnotationCode, type MaterialCode, type WatchEvent,
 } from './contract.js'
 import { WORKBENCH_ERROR_CODES } from './errors.js'
 
@@ -118,6 +118,12 @@ export const workbenchRecord = z.strictObject({
 })
 export type WorkbenchRecord = z.infer<typeof workbenchRecord>
 
+type DeepReadonly<T> = T extends readonly (infer Item)[]
+  ? readonly DeepReadonly<Item>[]
+  : T extends object ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> } : T
+/** A record to look at. Only a change of the store gets one that it may write to. */
+export type ReadonlyWorkbenchRecord = DeepReadonly<WorkbenchRecord>
+
 export const workbenchErrorCode = z.enum(WORKBENCH_ERROR_CODES)
 export const errorParams = z.record(z.string(), z.union([z.string(), z.number()]))
 export const runFailureCode = z.enum(['max-tokens', 'unfinished', 'no-tool-calls', 'session-closed', 'error'])
@@ -190,7 +196,7 @@ export const snapshot = z.strictObject({
   inputError: inputFailure.optional(),
 })
 
-export const watchEvent = z.discriminatedUnion('kind', [
+export const watchEvent: z.ZodType<WatchEvent> = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('snapshot'),
     snapshot,
@@ -204,7 +210,6 @@ export const watchEvent = z.discriminatedUnion('kind', [
     kind: z.literal('reasoning-delta'),
     runId: id,
     delta: z.string(),
-    focus: activityFocus.nullable().optional(),
   }),
 ])
 
@@ -212,8 +217,9 @@ export const pdfAssetKind = z.enum(['display', 'worker', 'cmaps', 'standard_font
 export const pdfAssetName = z.string().min(1).max(128).regex(/^[A-Za-z0-9._-]+$/)
 
 const change = { id, revision }
+/** Far more than a canvas holds, since arranging it moves all of its cards at once. */
+const MAX_ARRANGED = 10_000
 export const mutation = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('retryInput') }),
   z.strictObject({
     kind: z.literal('add'),
     annotation: annotationInput,
@@ -227,7 +233,6 @@ export const mutation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('keep'), ...change }),
   z.strictObject({ kind: z.literal('presentAnnotation'), id, presentation: annotationPresentation }),
   z.strictObject({ kind: z.literal('present'), materialId: id, presentation, excerpt: body.optional() }),
-  z.strictObject({ kind: z.literal('replaceMaterial'), materialId: id, receiptId: z.string().min(1).max(256) }),
   z.strictObject({ kind: z.literal('backupToWorkspace'), materialId: id.optional() }),
   z.strictObject({ kind: z.literal('removeWorkspaceBackup'), materialId: id.optional() }),
   z.strictObject({ kind: z.literal('moveMaterial'), materialId: id, x: coord, y: coord }),
@@ -236,7 +241,7 @@ export const mutation = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('resizeAnnotation'), id, width: annotationWidth.nullable(), height: annotationHeight.nullable() }),
   z.strictObject({
     kind: z.literal('applyLayout'),
-    materials: z.array(z.strictObject({ materialId: id, x: coord, y: coord, pinned: z.boolean() })).max(512),
-    annotations: z.array(z.strictObject({ id, x: coord, y: coord, pinned: z.boolean() })).max(512),
+    materials: z.array(z.strictObject({ materialId: id, x: coord, y: coord, pinned: z.boolean() })).max(MAX_ARRANGED),
+    annotations: z.array(z.strictObject({ id, x: coord, y: coord, pinned: z.boolean() })).max(MAX_ARRANGED),
   }),
 ])

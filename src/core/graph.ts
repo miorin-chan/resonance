@@ -48,21 +48,26 @@ export function emptyRecord(): WorkbenchRecord {
   return { nextMaterialSeq: 1, nextAnnotationSeq: 1, materials: [], annotations: [], submissions: [] }
 }
 
-export function resolveMaterial(record: WorkbenchRecord, ref: string): StoredMaterial {
-  const byId = record.materials.find((item) => item.id === ref)
+/** The material with this id or code. From a record to look at comes a material to look at. */
+export function resolveMaterial<Material extends Pick<StoredMaterial, 'id' | 'code'>>(
+  { materials }: { readonly materials: readonly Material[] }, ref: string,
+): Material {
+  const byId = materials.find((item) => item.id === ref)
   if (byId) return byId
   const normalized = ref.trim().toUpperCase()
-  const byCode = record.materials.find((item) => item.code === normalized)
+  const byCode = materials.find((item) => item.code === normalized)
   if (byCode) return byCode
-  throw new WorkbenchError('material-not-found', 'This original does not belong to the current workbench.')
+  throw new WorkbenchError('material-not-found')
 }
 
-export function resolveAnnotation(record: WorkbenchRecord, ref: string, revision?: number): StoredAnnotation {
+export function resolveAnnotation<Stored extends Pick<StoredAnnotation, 'id' | 'code' | 'revision'>>(
+  { annotations }: { readonly annotations: readonly Stored[] }, ref: string, revision?: number,
+): Stored {
   const normalized = ref.trim().toUpperCase()
-  const annotation = record.annotations.find((item) => item.id === ref || item.code === normalized)
-  if (!annotation) throw new WorkbenchError('annotation-not-found', 'This annotation is no longer in the workbench.')
+  const annotation = annotations.find((item) => item.id === ref || item.code === normalized)
+  if (!annotation) throw new WorkbenchError('annotation-not-found')
   if (revision !== undefined && annotation.revision !== revision) {
-    throw new WorkbenchError('annotation-conflict', 'This annotation has changed. Review its latest revision.')
+    throw new WorkbenchError('annotation-conflict')
   }
   return annotation
 }
@@ -90,13 +95,13 @@ export function checkAnnotation(
   skipAnchorFormatCheck = false,
 ): void {
   const { anchor, replyTo, text } = input
-  if (anchor === null && !text.trim()) throw new WorkbenchError('insight-empty', 'An insight needs text or an original position.')
+  if (anchor === null && !text.trim()) throw new WorkbenchError('insight-empty')
   for (const target of replyTo) {
-    if (target === editingId) throw new WorkbenchError('self-reply', 'An annotation cannot reply to itself.')
+    if (target === editingId) throw new WorkbenchError('self-reply')
     resolveAnnotation(record, target)
   }
   if (editingId !== undefined && wouldFormCycle(record, editingId, replyTo)) {
-    throw new WorkbenchError('reply-cycle', 'Annotations cannot form a reply cycle.')
+    throw new WorkbenchError('reply-cycle')
   }
   if (anchor === null) return
   const { format } = resolveMaterial(record, anchor.materialId)
@@ -105,15 +110,16 @@ export function checkAnnotation(
     || (anchor.kind === 'text' && (format === 'text' || format === 'markdown'))
     || (anchor.kind === 'pdf-text' && format === 'pdf')
     || (anchor.kind === 'region' && (format === 'pdf' || (format === 'image' && anchor.page === 1)))
-  if (!compatible) throw new WorkbenchError('anchor-format-mismatch', 'The position does not match the original format.')
+  if (!compatible) throw new WorkbenchError('anchor-format-mismatch')
 }
 
-export type MaterialPayloadDraft = Pick<StoredMaterial, 'name' | 'format' | 'mediaType' | 'bytes' | 'attachmentId' | 'image'>
+/** A stored original on its way into the record. */
+export type MaterialDraft = Pick<StoredMaterial, 'name' | 'format' | 'mediaType' | 'bytes' | 'attachmentId' | 'image'>
 
 export function replaceMaterial(
   record: WorkbenchRecord,
   materialRef: string,
-  draft: MaterialPayloadDraft,
+  draft: MaterialDraft,
 ): StoredMaterial {
   const material = resolveMaterial(record, materialRef)
   material.name = draft.name
@@ -126,12 +132,12 @@ export function replaceMaterial(
   return material
 }
 
-export function addMaterial(
-  record: WorkbenchRecord,
-  draft: Omit<StoredMaterial, 'code' | 'layout'>,
-): StoredMaterial {
+export function addMaterial(record: WorkbenchRecord, draft: MaterialDraft): StoredMaterial {
   const material: StoredMaterial = {
     ...draft,
+    id: crypto.randomUUID(),
+    presentation: 'expanded',
+    articleAnnotationId: null,
     code: `M${record.nextMaterialSeq++}`,
     layout: placeNewMaterial(record),
   }
@@ -212,7 +218,7 @@ export function editAnnotation(
   const turn = typeof optionsOrNow === 'object' ? optionsOrNow?.turn : undefined
   const summary = record.materials.find((material) => material.articleAnnotationId === before.id)
   if (summary && (input.anchor?.kind !== 'article' || input.anchor.materialId !== summary.id)) {
-    throw new WorkbenchError('article-anchor-fixed', 'The article annotation stays linked to its original.')
+    throw new WorkbenchError('article-anchor-fixed')
   }
   const anchorUnchanged = sameAnchor(before.anchor, input.anchor)
   checkAnnotation(record, input, before.id, anchorUnchanged)
@@ -271,14 +277,14 @@ export function selectAnnotationVersion(
   const versions = annotationVersionsOf(target).map(cloneVersion)
   const entry = versions.find((item) => item.version === version)
   if (!entry) {
-    throw new WorkbenchError('annotation-version-not-found', 'This annotation version does not exist.')
+    throw new WorkbenchError('annotation-version-not-found')
   }
   if (activeAnnotationVersionOf(target) === version && target.versions !== undefined) {
     return target
   }
   const summary = record.materials.find((material) => material.articleAnnotationId === target.id)
   if (summary && (entry.anchor?.kind !== 'article' || entry.anchor.materialId !== summary.id)) {
-    throw new WorkbenchError('article-anchor-fixed', 'The article annotation stays linked to its original.')
+    throw new WorkbenchError('article-anchor-fixed')
   }
   checkAnnotation(record, entry, target.id, true)
   Object.assign(target, {
@@ -347,7 +353,7 @@ export function presentAnnotation(
   const item = resolveAnnotation(record, ref)
   if (presentation === 'inline') {
     if (record.materials.some((material) => material.articleAnnotationId === item.id) || isInPlaceAnchorAnnotation(item)) {
-      throw new WorkbenchError('annotation-inline-unsupported', 'This annotation cannot be inlined.')
+      throw new WorkbenchError('annotation-inline-unsupported')
     }
     item.presentation = 'inline'
   } else {

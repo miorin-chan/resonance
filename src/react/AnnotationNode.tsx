@@ -243,7 +243,6 @@ const AnnotationMarkdownBody = memo(function AnnotationMarkdownBody({
       text={text}
       labels={labels}
       variant="compact"
-      omitHtml
     />
   )
 })
@@ -510,17 +509,17 @@ function renderPendingDeletionBar({
   readonly primitives: ResonancePrimitives
   readonly t: Translate
 }) {
-  const { Button, IconCheckOutlineRegular, IconCloseOutlineRegular } = primitives
+  const { Button, CheckIcon, CloseIcon } = primitives
   return (
     <div className="rc-pending-deletion" onPointerDown={(e) => e.stopPropagation()}>
       <span>{t('pendingDeletion')}</span>
       <div className="rc-popover-actions">
         <Button variant="outline" size="sm" disabled={disabled} onClick={() => void onKeep()}>
-          <IconCheckOutlineRegular size={14} />
+          <CheckIcon size={14} />
           <span>{t('keep')}</span>
         </Button>
         <Button variant="outline" size="sm" className="rc-btn-danger" disabled={disabled} onClick={() => void onDelete()}>
-          <IconCloseOutlineRegular size={14} />
+          <CloseIcon size={14} />
           <span>{t('delete')}</span>
         </Button>
       </div>
@@ -592,8 +591,8 @@ const InlineContextItem = memo(function InlineContextItem({
 }) {
   const primitives = useResonancePrimitives()
   const {
-    IconBranchOutlineRegular, IconChevronDownOutlineRegular,
-    IconEditOutlineRegular, IconThinkOutlineRegular, IconTrashOutlineRegular,
+    BranchIcon, ChevronDownIcon,
+    EditIcon, ThinkIcon, TrashIcon,
   } = primitives
   const {
     annotation, material, replyTargets, hostCount, direct,
@@ -800,7 +799,7 @@ const InlineContextItem = memo(function InlineContextItem({
                 setCollapsed((v) => !v)
               }}
             >
-              <IconChevronDownOutlineRegular size={12} className="rc-inline-fold-icon" />
+              <ChevronDownIcon size={12} className="rc-inline-fold-icon" />
             </button>
           )}
           <span className="rc-code-pill rc-inline-code-pill">↩ {code}</span>
@@ -856,7 +855,7 @@ const InlineContextItem = memo(function InlineContextItem({
                   onSummonOne(id)
                 }}
               >
-                <IconThinkOutlineRegular size={13} />
+                <ThinkIcon size={13} />
               </button>
             )}
             <button
@@ -869,7 +868,7 @@ const InlineContextItem = memo(function InlineContextItem({
                 onStartReply(annotation, hostId)
               }}
             >
-              <IconBranchOutlineRegular size={13} />
+              <BranchIcon size={13} />
             </button>
             <button
               type="button"
@@ -881,7 +880,7 @@ const InlineContextItem = memo(function InlineContextItem({
                 beginEdit()
               }}
             >
-              <IconEditOutlineRegular size={13} />
+              <EditIcon size={13} />
             </button>
             {onPresentAnnotation && (
               <button
@@ -908,7 +907,7 @@ const InlineContextItem = memo(function InlineContextItem({
                 setConfirmDelete((v) => !v)
               }}
             >
-              <IconTrashOutlineRegular size={13} />
+              <TrashIcon size={13} />
             </button>
           </div>
         )}
@@ -966,7 +965,7 @@ const InlineContextItem = memo(function InlineContextItem({
                       setBodyExpanded((v) => !v)
                     }}
                   >
-                    <IconChevronDownOutlineRegular size={12} className="rc-body-fold-icon" />
+                    <ChevronDownIcon size={12} className="rc-body-fold-icon" />
                     <span>{t(bodyExpanded ? 'collapseAnnotation' : 'expandAnnotation')}</span>
                   </button>
                 )}
@@ -1006,8 +1005,8 @@ const InlineContextItem = memo(function InlineContextItem({
 export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNodeProps) {
   const primitives = useResonancePrimitives()
   const {
-    FileTypeIcon, IconBranchOutlineRegular, IconChevronDownOutlineRegular,
-    IconEditOutlineRegular, IconThinkOutlineRegular, IconTrashOutlineRegular,
+    FileTypeIcon, BranchIcon, ChevronDownIcon,
+    EditIcon, ThinkIcon, TrashIcon,
   } = primitives
   const {
     annotation, x, y, width, height, measuredHeight, lodCompact = false, resizing = false,
@@ -1307,7 +1306,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
                 disabled={busy || running}
                 onClick={() => onSummonOne(id)}
               >
-                <IconThinkOutlineRegular size={14} />
+                <ThinkIcon size={14} />
               </button>
             )}
             <button
@@ -1317,7 +1316,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
               aria-label={t('reply')}
               onClick={() => onStartReply(annotation)}
             >
-              <IconBranchOutlineRegular size={14} />
+              <BranchIcon size={14} />
             </button>
             {!isMaterialProxy && citingCount > 0 && onPresentAnnotation && (
               <button
@@ -1338,7 +1337,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
               aria-label={t('edit')}
               onClick={beginEdit}
             >
-              <IconEditOutlineRegular size={14} />
+              <EditIcon size={14} />
             </button>
             <button
               type="button"
@@ -1347,7 +1346,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
               aria-label={t('delete')}
               onClick={() => setConfirmDelete((v) => !v)}
             >
-              <IconTrashOutlineRegular size={14} />
+              <TrashIcon size={14} />
             </button>
           </div>
         )}
@@ -1372,7 +1371,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
               void onExpandMaterial(material.id)
             }}
           >
-            <IconChevronDownOutlineRegular size={14} />
+            <ChevronDownIcon size={14} />
           </button>
         </div>
       )}
@@ -1477,7 +1476,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
                     setBodyExpanded((v) => !v)
                   }}
                 >
-                  <IconChevronDownOutlineRegular size={12} className="rc-body-fold-icon" />
+                  <ChevronDownIcon size={12} className="rc-body-fold-icon" />
                   <span>{t(bodyExpanded ? 'collapseAnnotation' : 'expandAnnotation')}</span>
                 </button>
               )}

@@ -356,7 +356,10 @@ export function placeNewMaterial(record: WorkbenchRecord): MaterialLayout {
   const preferred = expanded.length === 0
     ? { x: 60, y: 60 }
     : { x: Math.max(...expanded.map((item) => item.layout.x + item.layout.width)) + 420, y: 60 }
-  const spot = findFreeSpot(preferred, READER_DEFAULT_SIZE, occupiedBoxes(record))
+  const occupied = occupiedBoxes(record)
+  const beside = findFreeSpot(preferred, READER_DEFAULT_SIZE, occupied)
+  // Where a row of readers has reached the end of the canvas, the next one goes below it.
+  const spot = beside.x <= COORD_LIMIT ? beside : findFreeSpot({ x: 60, y: 60 }, READER_DEFAULT_SIZE, occupied)
   return { x: spot.x, y: spot.y, ...READER_DEFAULT_SIZE, pinned: false }
 }
 

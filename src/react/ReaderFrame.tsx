@@ -16,6 +16,7 @@ import {
   type MaterialAnchorGeometry, type PdfSearchMatch,
 } from '../core/geometry.js'
 import { formatWorkbenchError, markdownLabels, type Translate } from '../core/format.js'
+import { rasterMime } from '../core/image-type.js'
 import { useResonancePrimitives } from './primitives.js'
 import {
   createPdfDataFactory, loadPdfRuntime, materialBytesCache, pdfBitmapCache, PriorityRenderQueue,
@@ -91,7 +92,7 @@ type Content =
   | { kind: 'pdf'; bytes: Uint8Array<ArrayBuffer>; url?: undefined }
   | { kind: 'image' | 'unsupported'; url: string }
   | { kind: 'missing'; url?: undefined }
-  | { kind: 'error'; url?: undefined }
+  | { kind: 'error'; reason: unknown; url?: undefined }
 
 const PDF_RECT_LIMIT = 200
 const MAX_CANVAS_AXIS = PDF_MAX_CANVAS_AXIS
@@ -100,19 +101,6 @@ const EMPTY_ANNOTATIONS: readonly Annotation[] = []
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set()
 const DEFAULT_CAMERA: Camera = { x: 0, y: 0, zoom: 1 }
 const EMPTY_VIEWPORT = { width: 0, height: 0 } as const
-
-function rasterMime(bytes: Uint8Array): string | null {
-  const has = (signature: number[], offset = 0) => signature.every((value, index) => bytes[offset + index] === value)
-  const ascii = (offset: number, length: number) => String.fromCharCode(...bytes.subarray(offset, offset + length))
-  if (has([137, 80, 78, 71, 13, 10, 26, 10])) return 'image/png'
-  if (has([255, 216, 255])) return 'image/jpeg'
-  if (['GIF87a', 'GIF89a'].includes(ascii(0, 6))) return 'image/gif'
-  if (ascii(0, 4) === 'RIFF' && ascii(8, 4) === 'WEBP') return 'image/webp'
-  if (ascii(0, 2) === 'BM') return 'image/bmp'
-  if (has([0, 0, 1, 0]) && bytes.length >= 6) return 'image/x-icon'
-  if (ascii(4, 4) === 'ftyp' && ['avif', 'avis'].includes(ascii(8, 4))) return 'image/avif'
-  return null
-}
 
 function selectedRange(root: HTMLElement | null): Range | null {
   const selection = root?.ownerDocument.getSelection()
@@ -133,7 +121,7 @@ function selectionFabCoords(range: Range | null, container: HTMLElement | null):
   const height = Math.max(1, container.offsetHeight || hostRect.height)
   const scaleX = hostRect.width / width
   const scaleY = hostRect.height / height
-  const viewport = container.closest('.dsh-resonance-canvas:not([data-mouse]) .rc-viewport')
+  const viewport = container.closest('.resonance-canvas:not([data-mouse]) .rc-viewport')
   if (viewport && window.matchMedia?.('(pointer: coarse)').matches) {
     const view = viewport.getBoundingClientRect()
     // The text is often larger than the screen, but the button has to stay on it, above everything that is docked at its lower end,
@@ -261,8 +249,8 @@ function InPlaceMicroBar({
   t: Translate
 }) {
   const {
-    IconBranchOutlineRegular, IconCheckOutlineRegular, IconCloseOutlineRegular,
-    IconThinkOutlineRegular, IconTrashOutlineRegular, Tooltip,
+    BranchIcon, CheckIcon, CloseIcon,
+    ThinkIcon, TrashIcon, Tooltip,
   } = useResonancePrimitives()
   const [actionBusy, setActionBusy] = useState(false)
   const barRef = useCounterScaleRef<HTMLDivElement>()
@@ -283,7 +271,7 @@ function InPlaceMicroBar({
         {t(annotation.author === 'user' ? 'you' : 'model')}
       </span>
       <span className="rc-hud-sep" aria-hidden="true" />
-      <Tooltip label={t('summon')} portal>
+      <Tooltip label={t('summon')}>
         <button
           type="button"
           className="rc-icon-btn"
@@ -291,10 +279,10 @@ function InPlaceMicroBar({
           disabled={busy || running || actionBusy}
           onClick={() => onSummonOne(id)}
         >
-          <IconThinkOutlineRegular size={14} />
+          <ThinkIcon size={14} />
         </button>
       </Tooltip>
-      <Tooltip label={t('reply')} portal>
+      <Tooltip label={t('reply')}>
         <button
           type="button"
           className="rc-icon-btn"
@@ -302,12 +290,12 @@ function InPlaceMicroBar({
           disabled={busy || actionBusy}
           onClick={() => onStartReply(annotation)}
         >
-          <IconBranchOutlineRegular size={14} />
+          <BranchIcon size={14} />
         </button>
       </Tooltip>
       {pendingDeletion ? (
         <>
-          <Tooltip label={t('keep')} portal>
+          <Tooltip label={t('keep')}>
             <button
               type="button"
               className="rc-icon-btn"
@@ -318,10 +306,10 @@ function InPlaceMicroBar({
                 try { await onKeep(id, revision) } finally { setActionBusy(false) }
               }}
             >
-              <IconCheckOutlineRegular size={14} />
+              <CheckIcon size={14} />
             </button>
           </Tooltip>
-          <Tooltip label={t('delete')} portal>
+          <Tooltip label={t('delete')}>
             <button
               type="button"
               className="rc-icon-btn rc-icon-danger"
@@ -332,12 +320,12 @@ function InPlaceMicroBar({
                 try { await onDelete(id, revision) } finally { setActionBusy(false) }
               }}
             >
-              <IconCloseOutlineRegular size={14} />
+              <CloseIcon size={14} />
             </button>
           </Tooltip>
         </>
       ) : (
-        <Tooltip label={t('delete')} portal>
+        <Tooltip label={t('delete')}>
           <button
             type="button"
             className="rc-icon-btn rc-icon-danger"
@@ -348,7 +336,7 @@ function InPlaceMicroBar({
               try { await onDelete(id, revision) } finally { setActionBusy(false) }
             }}
           >
-            <IconTrashOutlineRegular size={14} />
+            <TrashIcon size={14} />
           </button>
         </Tooltip>
       )}
@@ -370,8 +358,8 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
   } = props
 
   const {
-    Button, FileTypeIcon, fileSizeText, IconChevronUpOutlineRegular,
-    IconDownloadOutlineRegular, IconDragHandleOutlineRegular, Tooltip,
+    Button, FileTypeIcon, fileSizeText, ChevronUpIcon,
+    DownloadIcon, DragHandleIcon, Tooltip,
   } = useResonancePrimitives()
   const [content, setContent] = useState<Content | null>(null)
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -474,7 +462,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
           if (classifyWorkbenchError(error)?.code === 'material-source-missing') {
             setContent({ kind: 'missing' })
           } else {
-            setContent({ kind: 'error' })
+            setContent({ kind: 'error', reason: error })
           }
         }
       }
@@ -485,13 +473,13 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
     }
   }, [material.id, material.format, material.name, material.bytes, material.mediaType, reloadSeq, readMaterial])
 
+  // What the host says and what it answered can differ, and asking again helps only once it says something new.
+  const heardStateRef = useRef(material.backupState)
   useEffect(() => {
-    if (material.backupState === 'missing' && content !== null && content.kind !== 'missing') {
-      setReloadSeq((n) => n + 1)
-    } else if (content?.kind === 'missing' && material.backupState !== undefined && material.backupState !== 'missing') {
-      setReloadSeq((n) => n + 1)
-    }
-  }, [material.backupState, content?.kind])
+    if (content === null || heardStateRef.current === material.backupState) return
+    heardStateRef.current = material.backupState
+    if ((material.backupState === 'missing') !== (content.kind === 'missing')) setReloadSeq((n) => n + 1)
+  }, [material.backupState, content])
 
   const submitCollapse = useCallback(async () => {
     if (collapseBusy || busy) return
@@ -630,7 +618,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
         }}
       >
         <div className="rc-reader-identity">
-          <IconDragHandleOutlineRegular size={13} className="rc-reader-grip" />
+          <DragHandleIcon size={13} className="rc-reader-grip" />
           <span className="rc-code-pill rc-code-pill-material">{material.code}</span>
           <FileTypeIcon path={material.name} size={15} />
           <span className="rc-reader-title" title={material.name}>{material.name}</span>
@@ -640,7 +628,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
           )}
         </div>
         <div className="rc-reader-actions" onPointerDown={(e) => e.stopPropagation()}>
-          <Tooltip label={t('narrowerReader')} portal>
+          <Tooltip label={t('narrowerReader')}>
             <button
               type="button"
               className="rc-icon-btn"
@@ -651,7 +639,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
               <NarrowWidthIcon />
             </button>
           </Tooltip>
-          <Tooltip label={t('widerReader')} portal>
+          <Tooltip label={t('widerReader')}>
             <button
               type="button"
               className="rc-icon-btn"
@@ -663,10 +651,10 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
             </button>
           </Tooltip>
           {(content?.url || content?.kind === 'pdf' || content?.kind === 'text') && (
-            <Tooltip label={t('downloadOriginal')} portal>
+            <Tooltip label={t('downloadOriginal')}>
               {content.url ? (
                 <a className="rc-icon-btn" href={content.url} download={material.name} aria-label={t('downloadOriginal')}>
-                  <IconDownloadOutlineRegular size={14} />
+                  <DownloadIcon size={14} />
                 </a>
               ) : (
                 <button
@@ -675,12 +663,12 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
                   aria-label={t('downloadOriginal')}
                   onClick={handleDownloadOriginal}
                 >
-                  <IconDownloadOutlineRegular size={14} />
+                  <DownloadIcon size={14} />
                 </button>
               )}
             </Tooltip>
           )}
-          <Tooltip label={t('collapseMaterial')} portal>
+          <Tooltip label={t('collapseMaterial')}>
             <button
               type="button"
               className="rc-icon-btn"
@@ -688,7 +676,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
               disabled={collapseBusy || busy}
               onClick={() => void submitCollapse()}
             >
-              <IconChevronUpOutlineRegular size={14} />
+              <ChevronUpIcon size={14} />
             </button>
           </Tooltip>
         </div>
@@ -698,7 +686,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
         {content === null && <p className="rc-reader-status" role="status">{t('readerLoading')}</p>}
         {content?.kind === 'error' && (
           <div className="rc-reader-unsupported">
-            <p className="rc-reader-status rc-error-text" role="alert">{t('readerError')}</p>
+            <p className="rc-reader-status rc-error-text" role="alert">{formatWorkbenchError(content.reason, 'readerError', t)}</p>
             <Button variant="outline" size="sm" onClick={() => setReloadSeq((n) => n + 1)}>{t('retry')}</Button>
           </div>
         )}
@@ -739,6 +727,7 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
             </div>
             <input
               ref={fileInputRef}
+              className="rc-file-picker"
               type="file"
               hidden
               onChange={(e) => void handleReuploadFile(e.currentTarget.files?.[0])}
@@ -1105,7 +1094,6 @@ const RenderedMarkdownContent = memo(function RenderedMarkdownContent({
         text={text}
         labels={labels}
         variant="body"
-        omitHtml
       />
     </div>
   )
@@ -1755,8 +1743,8 @@ const PdfViewer = memo(function PdfViewer({
   const readerPosRef = useRef({ x: readerX, y: readerY, headerHeight })
   readerPosRef.current = { x: readerX, y: readerY, headerHeight }
 
-  const [pdf, setPdf] = useState<PdfDocState | 'error' | null>(null)
-  const pdfRef = useRef<PdfDocState | 'error' | null>(null)
+  const [pdf, setPdf] = useState<PdfDocState | { readonly failure: unknown } | null>(null)
+  const pdfRef = useRef<typeof pdf>(null)
   pdfRef.current = pdf
   const renderZoom = effectivePdfRenderZoom(activeCamera.zoom)
   const [regionMode, setRegionMode] = useState(false)
@@ -1831,7 +1819,7 @@ const PdfViewer = memo(function PdfViewer({
         textLayerClass = pdfjs.TextLayer
         lease = sharedPdfWorkerPool.acquire(runtime)
         offLeaseError = lease.onError(() => {
-          if (!lifetime.signal.aborted) setPdf('error')
+          if (!lifetime.signal.aborted) setPdf({ failure: undefined })
           dispose()
         })
         task = pdfjs.getDocument({
@@ -1860,8 +1848,8 @@ const PdfViewer = memo(function PdfViewer({
         void document.getOutline().then((rawOutline) => {
           if (!lifetime.signal.aborted) setOutline(flattenOutline(rawOutline))
         }).catch(() => {})
-      } catch {
-        if (!lifetime.signal.aborted) setPdf('error')
+      } catch (error) {
+        if (!lifetime.signal.aborted) setPdf({ failure: error })
         dispose()
       }
     })()
@@ -1871,7 +1859,7 @@ const PdfViewer = memo(function PdfViewer({
 
   const contentWidth = Math.max(240, readerWidth - 2)
   const layout = useMemo(() => {
-    if (!pdf || pdf === 'error') return null
+    if (!pdf || 'failure' in pdf) return null
     return computePdfPageLayout(pdf.pageSizes, contentWidth)
   }, [pdf, contentWidth])
 
@@ -1916,7 +1904,7 @@ const PdfViewer = memo(function PdfViewer({
   }, [layout, activeCamera, activeViewport.width, activeViewport.height, readerX, readerY, headerHeight, contentWidth, isCameraMovingRef])
 
   const jumpToPage = useCallback((page: number) => {
-    if (!pdf || pdf === 'error' || !layout) return
+    if (!pdf || 'failure' in pdf || !layout) return
     const clamped = Math.max(1, Math.min(pdf.document.numPages, Math.round(page)))
     setCurrentPage(clamped)
     const slot = layout.pages[clamped - 1]
@@ -1950,7 +1938,7 @@ const PdfViewer = memo(function PdfViewer({
   }, [layout])
 
   useEffect(() => {
-    if (!searchOpen || !pdf || pdf === 'error') {
+    if (!searchOpen || !pdf || 'failure' in pdf) {
       setSearchStatus('idle')
       return
     }
@@ -2023,7 +2011,7 @@ const PdfViewer = memo(function PdfViewer({
 
   const handledFocusKeyRef = useRef<number | null>(null)
   useLayoutEffect(() => {
-    if (!focusRequest || !pdf || pdf === 'error' || !layout) return
+    if (!focusRequest || !pdf || 'failure' in pdf || !layout) return
     if (handledFocusKeyRef.current === focusRequest.key) return
     const anchor = focusRequest.annotation?.anchor
     const page = anchor && (anchor.kind === 'pdf-text' || anchor.kind === 'region') ? anchor.page : focusRequest.page
@@ -2072,7 +2060,7 @@ const PdfViewer = memo(function PdfViewer({
   highlightSelectionRef.current = highlightCurrentSelection
 
   const openOutlineItem = useCallback(async (item: FlatOutlineItem) => {
-    if (!pdf || pdf === 'error' || !item.dest) return
+    if (!pdf || 'failure' in pdf || !item.dest) return
     try {
       const resolved = typeof item.dest === 'string'
         ? await pdf.document.getDestination(item.dest)
@@ -2103,7 +2091,7 @@ const PdfViewer = memo(function PdfViewer({
   onToolbarStateRef.current = onToolbarState
 
   useEffect(() => {
-    const ready = pdf !== null && pdf !== 'error'
+    const ready = pdf !== null && !('failure' in pdf)
     const totalPages = ready ? pdf.document.numPages : 0
     onToolbarStateRef.current({
       kind: 'pdf',
@@ -2147,7 +2135,7 @@ const PdfViewer = memo(function PdfViewer({
   const getRenderPriority = useCallback((page: number) => pagePrioritiesRef.current.get(page) ?? page, [])
   const getPageProxy = useCallback((pageNumber: number): Promise<PDFPageProxy> | null => {
     const currentPdf = pdfRef.current
-    if (!currentPdf || currentPdf === 'error') return null
+    if (!currentPdf || 'failure' in currentPdf) return null
     const cached = pageProxyCacheRef.current.get(pageNumber)
     if (cached) return cached
     const pending = currentPdf.document.getPage(pageNumber).catch((error) => {
@@ -2211,7 +2199,7 @@ const PdfViewer = memo(function PdfViewer({
 
   const handlePageSize = useCallback((page: number, size: { width: number; height: number }) => {
     setPdf((prev) => {
-      if (!prev || prev === 'error') return prev
+      if (!prev || 'failure' in prev) return prev
       const current = prev.pageSizes[page - 1]
       if (current && current.width === size.width && current.height === size.height) return prev
       const nextSizes = [...prev.pageSizes]
@@ -2263,7 +2251,7 @@ const PdfViewer = memo(function PdfViewer({
     }, false)
   }, [layout])
 
-  if (pdf === 'error') return <p className="rc-reader-status rc-error-text" role="alert">{t('readerError')}</p>
+  if (pdf && 'failure' in pdf) return <p className="rc-reader-status rc-error-text" role="alert">{formatWorkbenchError(pdf.failure, 'readerError', t)}</p>
   if (!pdf || !layout) return <p className="rc-reader-status" role="status">{t('readerLoading')}</p>
 
   const activeMatch = searchOpen && searchMatches.length > 0 ? searchMatches[activeMatchIdx] : undefined

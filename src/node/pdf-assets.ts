@@ -3,18 +3,17 @@ import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import type { PdfAssetKind } from '../core/contract.js'
 
-const require = createRequire(import.meta.url)
 const FONT_OR_CMAP_NAME = /^[A-Za-z0-9._-]+\.(?:bcmap|pfb|ttf)$/
 const cache = new Map<string, Uint8Array<ArrayBuffer>>()
 
 function pdfRootDir(): string {
-  return dirname(require.resolve('pdfjs-dist/package.json'))
+  return dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'))
 }
 
 /**
  * pdfjs-dist 6.3.289, build/pdf.mjs (src/pdf.js and src/shared/util.js).
  * Omit Window publications, Iterator prototype mutation, and Node branch probes
- * so the lazily loaded ESM module coexists cleanly with DSH's Web shell.
+ * so the lazily loaded ESM module leaves the page of its host as it was.
  */
 function isolateDisplaySource(source: string): string {
   const contents = source

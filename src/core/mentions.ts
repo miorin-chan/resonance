@@ -14,7 +14,8 @@ export interface ResolvedFileMention {
 }
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/u
-const SESSION_LINK = /^@\[[^\]\n]+\]\(dsh-session:[^)\s]+\)/u
+/** A mention that a host has made into a link, such as `@[Earlier talk](session:123)`. It always names a scheme. */
+const MENTION_LINK = /^@\[[^\]\n]+\]\([a-z][a-z0-9+.-]*:[^)\s]+\)/iu
 const TRAILING_PUNCTUATION = /[,.;:!?)\]}>，。、；：！？）》】」』]+$/u
 const CLAUSE_PUNCTUATION = /[,;:!?)\]}>，。、；：！？）》】」』]/u
 
@@ -25,7 +26,7 @@ function isDirectoryMention(path: string): boolean {
 /**
  * Scan `@path` and `@"path with spaces"` file mentions in submitted text.
  * Matches standard file-reference boundary and quoting rules,
- * skipping email tokens, session links, and trailing-slash directory mentions.
+ * skipping email tokens, `@[label](link)` mentions, and trailing-slash directory mentions.
  */
 export function scanFileMentions(text: string): FileMentionCandidate[] {
   const candidates: FileMentionCandidate[] = []
@@ -38,9 +39,9 @@ export function scanFileMentions(text: string): FileMentionCandidate[] {
       continue
     }
     const rest = text.slice(at)
-    const sessionMatch = SESSION_LINK.exec(rest)
-    if (sessionMatch) {
-      cursor = at + sessionMatch[0].length
+    const linkMatch = MENTION_LINK.exec(rest)
+    if (linkMatch) {
+      cursor = at + linkMatch[0].length
       continue
     }
     if (text[at + 1] === '"') {

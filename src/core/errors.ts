@@ -1,39 +1,44 @@
-export const WORKBENCH_ERROR_CODES = [
-  'workbench-unavailable',
-  'owner-only',
-  'wrong-preset',
-  'workspace-required',
-  'material-not-found',
-  'material-source-missing',
-  'staged-upload-missing',
-  'annotation-not-found',
-  'annotation-version-not-found',
-  'annotation-conflict',
-  'insight-empty',
-  'self-reply',
-  'reply-cycle',
-  'anchor-format-mismatch',
-  'article-anchor-fixed',
-  'quote-mismatch',
-  'retry-while-busy',
-  'too-many-files',
-  'text-too-long',
-  'file-too-large',
-  'file-length-changed',
-  'empty-selection',
-  'duplicate-ids',
-  'tools-unavailable',
-  'response-busy',
-  'pending-messages',
-  'no-active-response',
-  'no-tool-calls',
-  'pdf-page-out-of-range',
-  'rect-out-of-bounds',
-  'text-span-mismatch',
-  'annotation-inline-unsupported',
-] as const
+/** Everything a workbench can refuse, with the sentence for models and logs. People read the labels of their language. */
+const MESSAGES = {
+  'workspace-required': 'Open a Resonance session inside a workspace directory.',
+  'material-not-found': 'This original does not belong to the current workbench.',
+  'material-source-missing': 'The original file is missing.',
+  'annotation-not-found': 'This annotation is no longer in the workbench.',
+  'annotation-version-not-found': 'This annotation version does not exist.',
+  'annotation-conflict': 'This annotation has changed. Review its latest revision.',
+  'insight-empty': 'An insight needs text or an original position.',
+  'self-reply': 'An annotation cannot reply to itself.',
+  'reply-cycle': 'Annotations cannot form a reply cycle.',
+  'anchor-format-mismatch': 'The position does not match the original format.',
+  'article-anchor-fixed': 'The article annotation stays linked to its original.',
+  'quote-mismatch': 'The quoted text does not match the original.',
+  'too-many-files': 'A submission can include at most {max} attachments.',
+  'text-too-long': 'An insight must be at most {max} characters.',
+  'file-too-large': 'Each original must be 20 MiB or smaller.',
+  'file-length-changed': 'The original file length changed.',
+  'empty-selection': 'Select at least one annotation.',
+  'duplicate-ids': '{field} must be distinct.',
+  'response-busy': 'Wait for the current response or stop it first.',
+  'no-active-response': 'The workbench has no active response.',
+  'no-tool-calls': 'The model returned no tool calls. Use annotation tools and finish_response.',
+  'pdf-page-out-of-range': 'This PDF has {pages} pages.',
+  'rect-out-of-bounds': 'The rectangle must be inside the page.',
+  'text-span-mismatch': 'The text span must match the quote length.',
+  'annotation-inline-unsupported': 'This annotation cannot be inlined.',
+  // What only a host can say about its own connections, sessions and uploads.
+  'workbench-unavailable': 'The Resonance workbench is unavailable.',
+  'owner-only': 'Only its owner can open this workbench.',
+  'wrong-session': 'Open a Resonance session.',
+  'tools-unavailable': 'The Resonance tools are unavailable.',
+  'pending-messages': 'Clear pending chat messages before summoning the model.',
+  'retry-while-busy': 'Wait for the current turn to finish before retrying the save.',
+  'staged-upload-missing': 'The uploaded file is no longer available. Please upload it again.',
+} as const
 
-export type WorkbenchErrorCode = (typeof WORKBENCH_ERROR_CODES)[number]
+export type WorkbenchErrorCode = keyof typeof MESSAGES
+export const WORKBENCH_ERROR_CODES = Object.keys(MESSAGES) as readonly WorkbenchErrorCode[]
+
+/** The numbers and names that the sentence of an error mentions. */
 export type WorkbenchErrorParams = Readonly<Record<string, string | number>>
 
 export interface ClassifiedWorkbenchError {
@@ -41,101 +46,30 @@ export interface ClassifiedWorkbenchError {
   readonly params?: WorkbenchErrorParams
 }
 
-const KNOWN_CODES = new Set<string>(WORKBENCH_ERROR_CODES)
-
 export class WorkbenchError extends Error {
   readonly code: WorkbenchErrorCode
   readonly params?: WorkbenchErrorParams
 
-  constructor(code: WorkbenchErrorCode, message: string, params?: WorkbenchErrorParams, options?: ErrorOptions) {
-    super(message, options)
+  constructor(code: WorkbenchErrorCode, params?: WorkbenchErrorParams, options?: ErrorOptions) {
+    super(MESSAGES[code].replace(/\{(\w+)\}/g, (name, key: string) => String(params?.[key] ?? name)), options)
     this.name = 'WorkbenchError'
     this.code = code
     if (params !== undefined) this.params = params
   }
 }
 
-const EXACT_MESSAGE_MAP: Readonly<Record<string, WorkbenchErrorCode>> = {
-  'The Resonance workbench is unavailable.': 'workbench-unavailable',
-  'This workbench belongs to the Host owner.': 'owner-only',
-  'Open a session with the Resonance preset.': 'wrong-preset',
-  'Open a Resonance session inside a workspace directory.': 'workspace-required',
-  'This original does not belong to the current workbench.': 'material-not-found',
-  'The original file is missing.': 'material-source-missing',
-  'The uploaded file is no longer available. Please upload it again.': 'staged-upload-missing',
-  'This annotation is no longer in the workbench.': 'annotation-not-found',
-  'This annotation version does not exist.': 'annotation-version-not-found',
-  'This annotation has changed. Review its latest revision.': 'annotation-conflict',
-  'An insight needs text or an original position.': 'insight-empty',
-  'An annotation cannot reply to itself.': 'self-reply',
-  'Annotations cannot form a reply cycle.': 'reply-cycle',
-  'The position does not match the original format.': 'anchor-format-mismatch',
-  'The article annotation stays linked to its original.': 'article-anchor-fixed',
-  'The quoted text does not match the original.': 'quote-mismatch',
-  'Wait for the current turn to finish before retrying the save.': 'retry-while-busy',
-  'Each original must be 20 MiB or smaller.': 'file-too-large',
-  'The original file length changed.': 'file-length-changed',
-  'Select at least one annotation.': 'empty-selection',
-  'IDs must be distinct.': 'duplicate-ids',
-  'replyTo targets must be distinct.': 'duplicate-ids',
-  'The Resonance preset tools are unavailable.': 'tools-unavailable',
-  'Wait for the current response or stop it first.': 'response-busy',
-  'Clear pending chat messages before summoning the model.': 'pending-messages',
-  'The workbench has no active response.': 'no-active-response',
-  'The model returned no tool calls. Use annotation tools and finish_response.': 'no-tool-calls',
-  'The rectangle must be inside the page.': 'rect-out-of-bounds',
-  'The text span must match the quote length.': 'text-span-mismatch',
-  'This annotation cannot be inlined.': 'annotation-inline-unsupported',
-}
-
-const SUBSTRING_MESSAGE_MAP: readonly (readonly [string, WorkbenchErrorCode])[] = [
-  ['IDs must be distinct.', 'duplicate-ids'],
-  ['Select at least one annotation.', 'empty-selection'],
-  ['The rectangle must be inside the page.', 'rect-out-of-bounds'],
-  ['The text span must match the quote length.', 'text-span-mismatch'],
-  ['The original file is missing.', 'material-source-missing'],
-  ['The uploaded file is no longer available. Please upload it again.', 'staged-upload-missing'],
-]
-
 function isErrorParams(value: unknown): value is WorkbenchErrorParams {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
   return Object.values(value).every((v) => typeof v === 'string' || typeof v === 'number')
 }
 
+/**
+ * What a `WorkbenchError` says, or `null` for any other error.
+ * One that comes from a server is recognized too, as long as it still has its `code` and `params`.
+ */
 export function classifyWorkbenchError(error: unknown): ClassifiedWorkbenchError | null {
-  if (typeof error === 'object' && error !== null && 'code' in error) {
-    const candidate = (error as { code?: unknown; params?: unknown })
-    if (typeof candidate.code === 'string' && KNOWN_CODES.has(candidate.code)) {
-      return isErrorParams(candidate.params)
-        ? { code: candidate.code as WorkbenchErrorCode, params: candidate.params }
-        : { code: candidate.code as WorkbenchErrorCode }
-    }
-  }
-
-  const message = error instanceof Error
-    ? error.message
-    : typeof error === 'string'
-      ? error
-      : typeof error === 'object' && error !== null && 'message' in error && typeof (error as { message?: unknown }).message === 'string'
-        ? (error as { message: string }).message
-        : ''
-  if (!message) return null
-
-  const exact = EXACT_MESSAGE_MAP[message]
-  if (exact !== undefined) return { code: exact }
-
-  const tooManyFiles = message.match(/A submission can include at most (\d+) attachments\./)
-  if (tooManyFiles) return { code: 'too-many-files', params: { max: Number(tooManyFiles[1]) } }
-
-  const textTooLong = message.match(/An insight must be at most (\d+) characters\./)
-  if (textTooLong) return { code: 'text-too-long', params: { max: Number(textTooLong[1]) } }
-
-  const pdfPages = message.match(/This PDF has (\d+) pages\./)
-  if (pdfPages) return { code: 'pdf-page-out-of-range', params: { pages: Number(pdfPages[1]) } }
-
-  for (const [needle, code] of SUBSTRING_MESSAGE_MAP) {
-    if (message.includes(needle)) return { code }
-  }
-
-  return null
+  if (typeof error !== 'object' || error === null || !('code' in error)) return null
+  const { code, params } = error as { readonly code: unknown; readonly params?: unknown }
+  if (typeof code !== 'string' || !Object.hasOwn(MESSAGES, code)) return null
+  return { code: code as WorkbenchErrorCode, ...(isErrorParams(params) ? { params } : {}) }
 }

@@ -47,7 +47,7 @@ export const AnnotationIndex = memo(function AnnotationIndex({
   annotations, materialsById, selectedIds, focusedId, turnIds, inlinedIds, inlinedHostCounts,
   onToggleSelect, onSelectMany, onDeselectMany, onJump, onPopOutInline, onClose, t,
 }: AnnotationIndexProps) {
-  const { IconCloseOutlineRegular } = useResonancePrimitives()
+  const { CloseIcon } = useResonancePrimitives()
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<AnnotationFilter>('all')
 
@@ -82,7 +82,7 @@ export const AnnotationIndex = memo(function AnnotationIndex({
           <span className="rc-panel-count">{annotations.length}</span>
         </span>
         <button type="button" className="rc-icon-btn" aria-label={t('cancel')} onClick={onClose}>
-          <IconCloseOutlineRegular size={14} />
+          <CloseIcon size={14} />
         </button>
       </header>
 

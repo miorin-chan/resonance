@@ -1,6 +1,7 @@
 import { activeAnnotationVersionOf, annotationVersionsOf, type Annotation } from './contract.js'
+import { WorkbenchError } from './errors.js'
 import { resolveAnnotation } from './graph.js'
-import type { StoredMaterial, WorkbenchRecord } from './schema.js'
+import type { ReadonlyWorkbenchRecord, StoredMaterial } from './schema.js'
 
 /** Canonical system prompt instructing a co-reader model to respond through workbench annotation tools. */
 export const CO_READER_SYSTEM_PROMPT = [
@@ -91,11 +92,13 @@ function formatAnnotationBlock(
 }
 
 /** Assemble selected annotations, direct upstream/downstream context, and material catalog for the model turn. */
-export function buildSummonPrompt(record: WorkbenchRecord, selectedRefs: readonly string[]): string {
+export function buildSummonPrompt(record: ReadonlyWorkbenchRecord, selectedRefs: readonly string[]): string {
   const annotationsById = new Map(record.annotations.map((item) => [item.id, item]))
   const materialsById = new Map(record.materials.map((item) => [item.id, item]))
+  if (selectedRefs.length === 0) throw new WorkbenchError('empty-selection')
   const selected = selectedRefs.map((ref) => resolveAnnotation(record, ref))
   const selectedIds = new Set(selected.map((item) => item.id))
+  if (selectedIds.size !== selected.length) throw new WorkbenchError('duplicate-ids', { field: 'IDs' })
 
   const sections: string[] = ['Respond to the selected annotations on the Resonance canvas.']
 

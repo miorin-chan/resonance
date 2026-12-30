@@ -24,7 +24,7 @@ export interface ActivitySummarySnapshot {
 
 export interface ActivityStore {
   update(activity: LiveActivity, inputError?: InputFailure): void
-  applyReasoningDelta(runId: string, delta: string, focus?: ActivityFocus | null): void
+  applyReasoningDelta(runId: string, delta: string): void
   getMeta(): ActivityMetaSnapshot
   getFocus(): ActivityFocusSnapshot
   getSummary(): ActivitySummarySnapshot
@@ -211,27 +211,19 @@ export function createActivityStore(maxReasoningChars = MAX_REASONING_CHARS): Ac
       }
     },
 
-    applyReasoningDelta(runId, delta, nextFocus) {
+    applyReasoningDelta(runId, delta) {
       if (run.kind !== 'running' || run.id !== runId) return
       const combined = reasoning + delta
       const nextReasoning = combined.length > maxReasoningChars ? combined.slice(-maxReasoningChars) : combined
       const reasoningChanged = nextReasoning !== reasoning
       const nextHasReasoning = reasoningChanged ? nextReasoning.trim().length > 0 : hasReasoning
       const hasReasoningChanged = nextHasReasoning !== hasReasoning
-      const focusChanged = nextFocus !== undefined && !sameActivityFocus(focus, nextFocus)
 
       if (reasoningChanged) {
         reasoning = nextReasoning
         hasReasoning = nextHasReasoning
       }
-      if (focusChanged && nextFocus !== undefined) {
-        focus = nextFocus
-      }
-      if (focusChanged) {
-        focusSnap = { run, focus }
-        notifyAll(focusListeners)
-      }
-      if (focusChanged || hasReasoningChanged) {
+      if (hasReasoningChanged) {
         summarySnap = { run, focus, steps, hasReasoning }
         notifyAll(summaryListeners)
       }

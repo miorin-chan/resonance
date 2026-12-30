@@ -233,7 +233,7 @@ export interface MaterialSummary {
   readonly presentation: MaterialPresentation
   readonly articleAnnotationId: string | null
   readonly layout: MaterialLayout
-  readonly backupState?: MaterialBackupState
+  readonly backupState?: MaterialBackupState | undefined
 }
 
 export interface PdfOutlineEntry {
@@ -244,10 +244,15 @@ export interface PdfOutlineEntry {
 
 export type RunFailureCode = 'max-tokens' | 'unfinished' | 'no-tool-calls' | 'session-closed' | 'error'
 
+/** How a response of the model has ended. */
+export type RunResult =
+  | { readonly kind: 'completed' | 'stopped'; readonly id: string }
+  | { readonly kind: 'failed'; readonly id: string; readonly code: RunFailureCode; readonly message?: string }
+
 export type RunState =
   | { readonly kind: 'idle' }
-  | { readonly kind: 'running' | 'completed' | 'stopped'; readonly id: string }
-  | { readonly kind: 'failed'; readonly id: string; readonly code: RunFailureCode; readonly message?: string }
+  | { readonly kind: 'running'; readonly id: string }
+  | RunResult
 
 export type ActivityStepDetail =
   | { readonly kind: 'list-annotations'; readonly codes?: readonly AnnotationCode[]; readonly query?: string; readonly count?: number }
@@ -320,7 +325,6 @@ export type WatchEvent =
       readonly kind: 'reasoning-delta'
       readonly runId: string
       readonly delta: string
-      readonly focus?: ActivityFocus | null
     }
 
 function sameIds(a: readonly string[], b: readonly string[]): boolean {
@@ -403,35 +407,25 @@ export function applyWatchEvent(
   }
   const combined = prev.activity.reasoning + event.delta
   const reasoning = combined.length > maxReasoningChars ? combined.slice(-maxReasoningChars) : combined
-  const focus = event.focus !== undefined ? event.focus : prev.activity.focus
-  return {
-    ...prev,
-    activity: {
-      ...prev.activity,
-      reasoning,
-      focus,
-    },
-  }
+  return { ...prev, activity: { ...prev.activity, reasoning } }
 }
 
 export type PdfAssetKind = 'display' | 'worker' | 'cmaps' | 'standard_fonts'
 
 export type Mutation =
-  | { readonly kind: 'retryInput' }
   | {
       readonly kind: 'add'
       readonly annotation: AnnotationInput
-      readonly position?: { readonly x: number; readonly y: number }
-      readonly size?: { readonly width?: number; readonly height?: number }
+      readonly position?: { readonly x: number; readonly y: number } | undefined
+      readonly size?: { readonly width?: number | undefined; readonly height?: number | undefined } | undefined
     }
   | { readonly kind: 'edit'; readonly id: string; readonly revision: number; readonly annotation: AnnotationInput }
   | { readonly kind: 'selectVersion'; readonly id: string; readonly revision: number; readonly version: number }
   | { readonly kind: 'delete' | 'markDeletion' | 'keep'; readonly id: string; readonly revision: number }
   | { readonly kind: 'presentAnnotation'; readonly id: string; readonly presentation: AnnotationPresentation }
-  | { readonly kind: 'present'; readonly materialId: string; readonly presentation: MaterialPresentation; readonly excerpt?: string }
-  | { readonly kind: 'replaceMaterial'; readonly materialId: string; readonly receiptId: string }
-  | { readonly kind: 'backupToWorkspace'; readonly materialId?: string }
-  | { readonly kind: 'removeWorkspaceBackup'; readonly materialId?: string }
+  | { readonly kind: 'present'; readonly materialId: string; readonly presentation: MaterialPresentation; readonly excerpt?: string | undefined }
+  | { readonly kind: 'backupToWorkspace'; readonly materialId?: string | undefined }
+  | { readonly kind: 'removeWorkspaceBackup'; readonly materialId?: string | undefined }
   | { readonly kind: 'moveMaterial'; readonly materialId: string; readonly x: number; readonly y: number }
   | { readonly kind: 'resizeMaterial'; readonly materialId: string; readonly width: number; readonly height: number }
   | { readonly kind: 'moveAnnotation'; readonly id: string; readonly x: number; readonly y: number }
@@ -442,8 +436,34 @@ export type Mutation =
       readonly annotations: readonly { readonly id: string; readonly x: number; readonly y: number; readonly pinned: boolean }[]
     }
 
+/** What people send with the input box of the canvas. */
+export interface Submission {
+  /** Stays the same when people send again after an error, so that a host saves it only once. */
+  readonly id: string
+  readonly text: string
+  readonly files: readonly File[]
+}
+
+/** Where people write notes and add files. */
+export type WorkbenchInput =
+  /** Into a box that the canvas shows at its lower edge. */
+  | { readonly kind: 'canvas'; submit(submission: Submission): Promise<void> }
+  /** Into a box of the host. `retry` saves again what an `inputError` of the snapshot is about. */
+  | { readonly kind: 'host'; retry(): Promise<void> }
+
+/**
+ * What a canvas needs from its server.
+ *
+ * Pass the same object as long as it stands for the same canvas, since a new one starts everything over.
+ * A call that is refused should reject with the `code` and `params` of the `WorkbenchError`,
+ * so that people read about it in their language. Of any other error they read the `message`.
+ */
 export interface WorkbenchApi {
-  /** Every subscription starts with a `'snapshot'` event containing the latest committed snapshot. */
+  readonly input: WorkbenchInput
+  /**
+   * Every subscription starts with a `'snapshot'` event containing the latest committed snapshot.
+   * The canvas subscribes again by itself when one ends, unless it ends with a `code`.
+   */
   watch(signal: AbortSignal): AsyncIterable<WatchEvent>
   mutate(operation: Mutation): Promise<void>
   readMaterial(materialId: string, signal: AbortSignal): Promise<Uint8Array<ArrayBuffer>>

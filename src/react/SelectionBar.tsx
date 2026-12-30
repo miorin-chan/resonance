@@ -25,8 +25,8 @@ export const SelectionBar = memo(function SelectionBar({
   onSummon, onReplySelection, onClear, t,
 }: SelectionBarProps) {
   const {
-    Button, IconBranchOutlineRegular, IconCloseOutlineRegular,
-    IconLayersOutlineRegular, IconSparkleRegular, Tooltip,
+    Button, BranchIcon, CloseIcon,
+    LayersIcon, SparkleIcon, Tooltip,
   } = useResonancePrimitives()
   const [replyOpen, setReplyOpen] = useState(false)
   const [replyText, setReplyText] = useState('')
@@ -112,10 +112,10 @@ export const SelectionBar = memo(function SelectionBar({
 
       {selected.length === 0 ? (
         <div className="rc-selection-bar rc-selection-hint">
-          <IconLayersOutlineRegular size={14} />
+          <LayersIcon size={14} />
           <span>{t('selectModeHint')}</span>
           <button type="button" className="rc-icon-btn" aria-label={t('dismiss')} onClick={onClear}>
-            <IconCloseOutlineRegular size={14} />
+            <CloseIcon size={14} />
           </button>
         </div>
       ) : (
@@ -134,7 +134,7 @@ export const SelectionBar = memo(function SelectionBar({
                 setReplyOpen((open) => !open)
               }}
             >
-              <IconBranchOutlineRegular size={13} />
+              <BranchIcon size={13} />
               <span>{t('replyToSelection')}</span>
             </Button>
             <Button
@@ -143,17 +143,17 @@ export const SelectionBar = memo(function SelectionBar({
               disabled={running || summonBusy}
               onClick={() => void triggerSummon()}
             >
-              <IconSparkleRegular size={13} />
+              <SparkleIcon size={13} />
               <span>{t('summon')}</span>
             </Button>
-            <Tooltip label={t('clearSelection')} portal>
+            <Tooltip label={t('clearSelection')}>
               <button
                 type="button"
                 className="rc-icon-btn"
                 aria-label={t('clearSelection')}
                 onClick={() => { setReplyOpen(false); onClear() }}
               >
-                <IconCloseOutlineRegular size={14} />
+                <CloseIcon size={14} />
               </button>
             </Tooltip>
           </div>

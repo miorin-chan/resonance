@@ -116,19 +116,19 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
     assert.ok(match, `Missing z-index for ${selector}`)
     return Number(match[1])
   }
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-edges-layer'), /\bpointer-events:\s*none\s*;/)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-reader-frame'), /\bcontain:\s*layout\s+style\s*;/)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-viewport'), /\btouch-action:\s*none\s*;/)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-world *'), /\btouch-action:\s*none\s*;/, 'A box that scrolls must not hand fingers back to the browser')
+  assert.match(ruleBlock('.resonance-canvas .rc-edges-layer'), /\bpointer-events:\s*none\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-reader-frame'), /\bcontain:\s*layout\s+style\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-viewport'), /\btouch-action:\s*none\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-world *'), /\btouch-action:\s*none\s*;/, 'A box that scrolls must not hand fingers back to the browser')
   const coarseRules = canvasStyleSrc.split('\n@media (pointer: coarse) {')[1] ?? ''
   assert.match(coarseRules, / :is\(input, textarea\) \{\s*font-size: 16px;/, 'Safari zooms the page into a smaller field')
   assert.match(coarseRules, /:not\(\[data-mouse\]\) \.rc-selection-fab \{\s*transform: scale\(calc\(1 \/ var\(--canvas-zoom, 1\)\)\);/, 'A button that grows with the canvas would leave the screen')
   const raised = Number(coarseRules.match(/:not\(\[data-mouse\], \[data-selecting\]\) \.rc-reader-frame:has\(\.rc-selection-fab\) \{\s*z-index: (\d+);/)?.[1])
-  assert.ok(raised > zIndexOf(".dsh-resonance-canvas .rc-annotation-node[data-editing='true']"), 'A card below the reader must not hide the button')
+  assert.ok(raised > zIndexOf(".resonance-canvas .rc-annotation-node[data-editing='true']"), 'A card below the reader must not hide the button')
   for (const rules of [
     coarseRules.match(/:not\(\[data-mouse\]\) :is\(\.rc-pdf-continuous, \.rc-pdf-text-layer\) \{([^}]*)\}/)?.[1] ?? '',
     coarseRules.match(/\[data-selecting\]:not\(\[data-mouse\]\) \.rc-reader-body \* \{([^}]*)\}/)?.[1] ?? '',
-    ruleBlock('.dsh-resonance-canvas .rc-region-capture'),
+    ruleBlock('.resonance-canvas .rc-region-capture'),
   ]) assert.match(rules, /\buser-select: none;/, 'A finger that rests before it pans, or draws a frame or a region, would select what is there')
   assert.match(
     coarseRules, /\[data-selecting\]:not\(\[data-mouse\]\) \.rc-viewport :is\(a, img\) \{\s*-webkit-touch-callout: none;\s*-webkit-user-drag: none;/,
@@ -141,18 +141,18 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
     '.rc-annotation-node :is(a, button):not(.rc-node-editor *)', '.rc-markdown-surface-content :is(a, button)',
   ]) assert.ok(far.includes(part), `From afar, ${part} leaves fingers to the canvas`)
   assert.ok(
-    zIndexOf('.dsh-resonance-canvas .rc-region-capture') > zIndexOf('.dsh-resonance-canvas .rc-highlights-overlay'),
+    zIndexOf('.resonance-canvas .rc-region-capture') > zIndexOf('.resonance-canvas .rc-highlights-overlay'),
     'A region can start on a highlight',
   )
-  const worldZ = zIndexOf('.dsh-resonance-canvas .rc-world')
-  const edgesZ = zIndexOf('.dsh-resonance-canvas .rc-edges-layer')
-  const hudZ = zIndexOf('.dsh-resonance-canvas .rc-hud-bar')
+  const worldZ = zIndexOf('.resonance-canvas .rc-world')
+  const edgesZ = zIndexOf('.resonance-canvas .rc-edges-layer')
+  const hudZ = zIndexOf('.resonance-canvas .rc-hud-bar')
   assert.ok(edgesZ > worldZ && edgesZ < hudZ)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-annotation-resize'), /\bcursor:\s*nwse-resize\s*;/)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-annotation-resize-width'), /\bcursor:\s*ew-resize\s*;/)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-annotation-resize-height'), /\bcursor:\s*ns-resize\s*;/)
-  assert.match(ruleBlock(".dsh-resonance-canvas .rc-annotation-node[data-custom-height='true'] .rc-node-body"), /\boverflow-y:\s*auto\s*;/)
-  assert.match(ruleBlock(".dsh-resonance-canvas .rc-annotation-node[data-soft-folded='true'] .rc-node-body"), /\bmax-block-size:\s*440px\s*;[\s\S]*\boverflow:\s*hidden\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-annotation-resize'), /\bcursor:\s*nwse-resize\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-annotation-resize-width'), /\bcursor:\s*ew-resize\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-annotation-resize-height'), /\bcursor:\s*ns-resize\s*;/)
+  assert.match(ruleBlock(".resonance-canvas .rc-annotation-node[data-custom-height='true'] .rc-node-body"), /\boverflow-y:\s*auto\s*;/)
+  assert.match(ruleBlock(".resonance-canvas .rc-annotation-node[data-soft-folded='true'] .rc-node-body"), /\bmax-block-size:\s*440px\s*;[\s\S]*\boverflow:\s*hidden\s*;/)
   assert.match(canvasSrc, /\.rc-annotation-node\[data-focused="true"\]\[data-custom-height="true"\] \.rc-node-body/)
   assert.equal(/target\?\.closest\(['"]\.rc-node-body['"]\)/.test(canvasSrc), false)
 
@@ -182,7 +182,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.ok(readerIdx > 0 && annIdx > readerIdx && edgesIdx > annIdx && hudIdx > edgesIdx)
   assert.ok(canvasSrc.includes('registerCardMeasureElement') && canvasSrc.includes('rc-reader-resize-ghost'))
   assert.equal(canvasStyleSrc.includes("data-kind='anchor'"), false)
-  assert.match(ruleBlock('.dsh-resonance-canvas .rc-source-jump-btn'), /\bcursor:\s*pointer\s*;/)
+  assert.match(ruleBlock('.resonance-canvas .rc-source-jump-btn'), /\bcursor:\s*pointer\s*;/)
   assert.ok(canvasSrc.includes('hiddenExpandedArticleAnnotationIds'))
   assert.ok(canvasSrc.includes('hiddenArticleAnnotationIdsRef.current.has(ann.id)'))
 
@@ -193,7 +193,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.match(annNodeJsx, /onStartResize=\{handleStartResizeAnnotation\}/)
   assert.match(annNodeJsx, /onResetSize=\{handleResetAnnotationSize\}/)
 
-  const nodeBodyRule = ruleBlock('.dsh-resonance-canvas .rc-node-body')
+  const nodeBodyRule = ruleBlock('.resonance-canvas .rc-node-body')
   assert.match(nodeBodyRule, /\buser-select:\s*none\s*;/)
   assert.equal(/\buser-select:\s*text\s*;/.test(nodeBodyRule), false)
   assert.equal(/\bmax-block-size:\s*360px\b/.test(nodeBodyRule), false)
@@ -451,17 +451,21 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
   const { AnnotationNode } = await load('AnnotationNode.js')
   const { AnnotationIndex } = await load('AnnotationIndex.js')
   const { ReaderFrame, collectRenderedMarkdownSegments } = await load('ReaderFrame.js')
-  const { STYLE_ATTR, canvasStyles, ensureCanvasStyles, removeCanvasStyles } = await load('canvas-style.js')
+  const { canvasStyles, ensureCanvasStyles, removeCanvasStyles } = await load('canvas-style.js')
   const { ResonanceCanvas } = await load('ResonanceCanvas.js')
 
   const t = (key: string, params?: Record<string, string | number>) => (key === 'jumpTo' ? `Jump to ${params?.target}` : key)
-  const backupTree = MaterialsBackupPanel({
-    materials: [{ id: 'm1', code: 'M1', name: 'paper.pdf', format: 'pdf', mediaType: 'application/pdf', bytes: 2048, presentation: 'expanded', layout: { x: 0, y: 0, width: 680, height: 880, pinned: true } }],
+  const paper = { id: 'm1', code: 'M1', name: 'paper.pdf', format: 'pdf', mediaType: 'application/pdf', bytes: 2048, presentation: 'expanded', layout: { x: 0, y: 0, width: 680, height: 880, pinned: true } }
+  const materialsPanel = (material: object) => MaterialsBackupPanel({
+    materials: [material],
     materialJumpTooltips: new Map([['m1', 'Jump to M1 paper.pdf · A2 · p.3']]),
     busy: false, error: null,
     onBackup: async () => {}, onRemoveBackup: async () => {}, onJump: () => {}, onClose: () => {}, t,
   })
-  const backupTooltips = findElements(backupTree, (el) => el.type?.displayName === 'Tooltip' && el.props.portal === true && findElements(el.props.children, hasClass('rc-index-jump')).length > 0)
+  const backupTree = materialsPanel({ ...paper, backupState: 'global' })
+  assert.equal(findElements(backupTree, (el) => el.type?.displayName === 'Button').length, 2, 'One original, or all of them')
+  assert.equal(findElements(materialsPanel(paper), (el) => el.type?.displayName === 'Button').length, 0, 'Originals that live in the workspace need no backup')
+  const backupTooltips = findElements(backupTree, (el) => el.type?.displayName === 'Tooltip' && findElements(el.props.children, hasClass('rc-index-jump')).length > 0)
   assert.equal(backupTooltips.length, 1)
   assert.equal(backupTooltips[0].props.label, 'Jump to M1 paper.pdf · A2 · p.3')
 
@@ -471,7 +475,7 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
     onFocusPaper: () => {},
     t,
   })
-  const paperTooltips = findElements(toolbarTree, (el) => el.type?.displayName === 'Tooltip' && el.props.portal === true && findElements(el.props.children, hasClass('rc-toolbar-paper')).length > 0)
+  const paperTooltips = findElements(toolbarTree, (el) => el.type?.displayName === 'Tooltip' && findElements(el.props.children, hasClass('rc-toolbar-paper')).length > 0)
   assert.equal(paperTooltips.length, 1)
   assert.equal(paperTooltips[0].props.label, 'Jump to M1 notes.md')
 
@@ -553,33 +557,41 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
   const projected = collectRenderedMarkdownSegments(elemNode('DIV', [], [elemNode('P', [], [textNode('Since '), inlineKatex])]))
   assert.equal(projected.full, 'Since $E = mc^2$')
 
+  assert.match(canvasStyles, /\.resonance-canvas \{[^}]*\bdirection: ltr;/, 'the camera counts from the left on every page')
+  assert.match(canvasStyles, /\bdisplay: revert;[^]*\.resonance-canvas \[hidden\] \{\n  display: none;/, 'the reset of the canvas must not bring back what is hidden')
   assert.equal(canvasStyles.replace(/-webkit-user-select: (\w+); user-select: \1;/g, '').includes('user-select'), false, 'Safari only knows -webkit-user-select')
 
-  // Stylesheet refresh & removal
-  assert.equal(STYLE_ATTR, 'data-dsh-resonance-styles')
-  const elements: any[] = []
-  const doc = {
-    head: { appendChild: (el: any) => { elements.push(el); return el } },
-    createElement: (tagName: string) => {
-      const attrs = new Map<string, string>()
-      const el = {
-        tagName, attrs, textContent: '' as string | null,
-        setAttribute: (k: string, v: string) => attrs.set(k, v),
-        remove: () => { const i = elements.indexOf(el); if (i >= 0) elements.splice(i, 1) },
-      }
-      return el
-    },
-    querySelector: (sel: string) => (sel === `style[${STYLE_ATTR}]` ? elements[0] ?? null : null),
-  }
-  ensureCanvasStyles(doc as any)
-  assert.equal(elements.length, 1)
-  assert.equal(elements[0].textContent, canvasStyles)
-  removeCanvasStyles(doc as any)
-  assert.equal(elements.length, 0)
+  // A host may set any part of the theme or none, and every part does something
+  const [set, used] = [/^\s*(--rc-[\w-]+):/gm, /var\((--rc-[\w-]+)\)/g].map((pattern) => new Set(Array.from(canvasStyles.matchAll(pattern), ([, name]) => name)))
+  assert.deepEqual([[...used!].filter((name) => !set!.has(name)), [...set!].filter((name) => !used!.has(name))], [[], []])
 
-  // ResonanceCanvas supports standalone defaults and custom primitives override + composerOverlay toggle
+  // Scripts and styles talk about the same lengths, and a length that a script reads has to be a number of pixels
+  const scripts = ['ResonanceCanvas.tsx', 'Composer.tsx']
+    .map((name) => readFileSync(resolve(import.meta.dirname, '../src/react', name), 'utf8')).join('\n')
+  const [read, written] = [/getPropertyValue\('(--rc-[\w-]+)'\)/g, /setProperty\('(--rc-[\w-]+)'/g]
+    .map((pattern) => Array.from(scripts.matchAll(pattern), ([, name]) => name!))
+  assert.deepEqual([read, written], [['--rc-inset-bottom'], ['--rc-composer-height']])
+  for (const name of read!) assert.match(canvasStyles, new RegExp(`@property ${name} \\{\\s*syntax: ['"]<length>['"]`))
+  for (const name of written!) assert.ok(canvasStyles.includes(`var(${name}`), name)
+
+  // The styles come once into every document, beside those of the page
+  const openDocument = () => ({
+    adoptedStyleSheets: ['the page'] as any[],
+    defaultView: { CSSStyleSheet: class { text = ''; replaceSync(text: string) { this.text = text } } },
+  })
+  const [doc, popup] = [openDocument(), openDocument()]
+  for (const canvasDocument of [doc, doc, popup]) ensureCanvasStyles(canvasDocument)
+  removeCanvasStyles(doc)
+  assert.deepEqual(doc.adoptedStyleSheets, ['the page'])
+  ensureCanvasStyles(doc)
+  for (const { adoptedStyleSheets: [first, sheet, ...more] } of [doc, popup]) {
+    assert.deepEqual([first, sheet.text === canvasStyles, more], ['the page', true, []])
+  }
+
+  // A host brings its own components, its place in the layout, and either an input box or a way to submit
   const customButton = Object.assign((props: any) => ({ type: 'CustomButton', props }), { displayName: 'CustomButton' })
   const dummyApi = {
+    input: { kind: 'host', async retry() {} },
     async *watch() {},
     async mutate() {},
     async readMaterial() { return new Uint8Array() },
@@ -588,9 +600,14 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
     async summon() {},
     async stop() {},
   }
-  const standaloneCanvas = ResonanceCanvas({ sessionId: 's-standalone', api: dummyApi, t: tEn, composerOverlay: false })
-  assert.equal(standaloneCanvas.props.children.props['data-conversation-composer-overlay'], undefined)
-  const injectedCanvas = ResonanceCanvas({ sessionId: 's-dsh', api: dummyApi, t: tEn, primitives: { Button: customButton } })
-  assert.equal(injectedCanvas.props.value.Button, customButton)
-  assert.equal(injectedCanvas.props.children.props['data-conversation-composer-overlay'], '')
+  const hosted = { '--resonance-inset-bottom': '152px', flex: '1 1 0' }
+  const hostedCanvas = ResonanceCanvas({ api: dummyApi, t: tEn, primitives: { Button: customButton }, style: hosted })
+  assert.equal(hostedCanvas.props.value.Button, customButton)
+  assert.equal(hostedCanvas.props.children.props.style, hosted)
+  assert.equal(hostedCanvas.props.children.props.onDrop, undefined, 'Files belong to the input box of the host')
+  const isInputBox = (el: any) => typeof el.props.setFiles === 'function'
+  assert.equal(findElements(hostedCanvas, isInputBox).length, 0)
+  const ownCanvas = ResonanceCanvas({ api: { ...dummyApi, input: { kind: 'canvas', async submit() {} } }, t: tEn })
+  assert.equal(typeof ownCanvas.props.children.props.onDrop, 'function')
+  assert.equal(findElements(ownCanvas, isInputBox).length, 1)
 })

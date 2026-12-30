@@ -1,47 +1,36 @@
 import { randomBytes } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 import type { MaterialBackupState, WatchEvent, WorkbenchSnapshot } from '../core/contract.js'
-import { WorkbenchError } from '../core/errors.js'
 import { emptyRecord } from '../core/graph.js'
-import { workbenchRecord, type StoredMaterial, type WorkbenchRecord } from '../core/schema.js'
+import {
+  workbenchRecord, type ReadonlyWorkbenchRecord, type StoredMaterial, type WorkbenchRecord,
+} from '../core/schema.js'
+import type { WatchSessionEvent } from './activity.js'
 
-export const STORAGE_VERSION = 1
-export const DEFAULT_WORKBENCH_DIR = join('.dsh', 'resonance')
-export const RESONANCE_DIR = DEFAULT_WORKBENCH_DIR
-export const WORKBENCH_FILE = 'workbench.json'
-
-const ATTACHMENT_ID_RE = /^[A-Za-z0-9._-]+$/
+const STORAGE_VERSION = 1
 
 export const storedWorkbenchDocument = z.strictObject({
   version: z.literal(STORAGE_VERSION),
   record: workbenchRecord,
 })
 
-/** Normalize a workspace directory path and enforce that it is absolute. */
+/** The folder that a path leads to. Under two names it would have two queues, and one change would undo another. */
 export function workspaceKey(cwd: string): string {
-  if (!isAbsolute(cwd)) {
-    throw new WorkbenchError('workspace-required', 'Open a Resonance session inside a workspace directory.')
-  }
-  return resolve(cwd)
+  if (!isAbsolute(cwd)) throw new TypeError(`The folder of a canvas has to be an absolute path: ${cwd}`)
+  return realPath(resolve(cwd))
 }
 
-/** Resolve the workspace-shared canvas file inside `<workspace>/<dirName>/`. */
-export function workbenchFilePath(cwd: string, dirName: string = DEFAULT_WORKBENCH_DIR): string {
-  return join(workspaceKey(cwd), dirName, WORKBENCH_FILE)
-}
-
-/** Resolve a workspace-local backup path for an attachment ID, or `null` if unsafe. */
-export function workspaceAttachmentPath(
-  cwd: string,
-  attachmentId: string,
-  dirName: string = DEFAULT_WORKBENCH_DIR,
-): string | null {
-  if (!isAbsolute(cwd) || !ATTACHMENT_ID_RE.test(attachmentId) || attachmentId === '.' || attachmentId === '..') {
-    return null
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path)
+  } catch {
+    // What does not exist yet has its place in a folder that does.
+    const parent = dirname(path)
+    return parent === path ? path : join(realPath(parent), basename(path))
   }
-  return join(resolve(cwd), dirName, 'attachments', attachmentId)
 }
 
 export interface WorkbenchFileIO {
@@ -87,8 +76,6 @@ export const defaultWorkbenchFileIO: WorkbenchFileIO = {
   },
 }
 
-export type WatchSessionEvent = Extract<WatchEvent, { kind: 'session' | 'reasoning-delta' }>
-
 interface WorkspaceProjectionData {
   readonly materials: WorkbenchSnapshot['materials']
   readonly annotations: WorkbenchSnapshot['annotations']
@@ -112,35 +99,31 @@ function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   })
 }
 
-export interface WorkbenchStoreOptions {
-  readonly dirName?: string
-}
-
 /** Serialize changes per workspace and publish committed records alongside session-scoped updates. */
 export class WorkbenchStore {
   private readonly pending = new Map<string, Promise<void>>()
-  private readonly recordCache = new Map<string, { readonly fingerprint: string | null; readonly record: WorkbenchRecord }>()
+  private readonly recordCache = new Map<string, { readonly fingerprint: string | null; readonly record: ReadonlyWorkbenchRecord }>()
   private readonly workspaceGenerations = new Map<string, number>()
   private readonly workspaceProjections = new Map<string, {
     readonly gen: number
-    readonly hasProjector: boolean
     readonly promise: Promise<WorkspaceProjectionData>
   }>()
   private readonly workspaceListeners = new Map<string, Set<() => void>>()
   private readonly sessionListeners = new Map<string, Set<() => void>>()
   private readonly lifetime = new AbortController()
-  readonly dirName: string
 
-  constructor(
-    private readonly io: WorkbenchFileIO = defaultWorkbenchFileIO,
-    options: WorkbenchStoreOptions = {},
-  ) {
-    this.dirName = options.dirName ?? DEFAULT_WORKBENCH_DIR
+  /** The canvas and its originals are in the folder `dirName` of a workspace. */
+  constructor(private readonly dirName: string, private readonly io: WorkbenchFileIO = defaultWorkbenchFileIO) {}
+
+  /** The folder with the originals that a workspace keeps itself. */
+  attachmentsDir(cwd: string): string {
+    return join(workspaceKey(cwd), this.dirName, 'attachments')
   }
 
-  async read(cwd: string, signal?: AbortSignal): Promise<WorkbenchRecord> {
+  /** What is on a canvas. To change it, use `update`. */
+  async read(cwd: string, signal?: AbortSignal): Promise<ReadonlyWorkbenchRecord> {
     const key = workspaceKey(cwd)
-    const filePath = join(key, this.dirName, WORKBENCH_FILE)
+    const filePath = this.filePath(key)
     if (!this.io.fingerprint) {
       return (await this.io.read(filePath, signal)) ?? emptyRecord()
     }
@@ -179,9 +162,9 @@ export class WorkbenchStore {
   ): Promise<T> {
     return this.serial(cwd, signal, async () => {
       const key = workspaceKey(cwd)
-      const filePath = join(key, this.dirName, WORKBENCH_FILE)
+      const filePath = this.filePath(key)
       const current = await this.read(cwd, signal)
-      const draft = structuredClone(current)
+      const draft = structuredClone(current) as WorkbenchRecord
       const value = await change(draft)
       signal.throwIfAborted()
       this.lifetime.signal.throwIfAborted()
@@ -213,9 +196,9 @@ export class WorkbenchStore {
   async *watch(
     sessionId: string,
     cwd: string,
-    openSession: () => (full: boolean) => WatchSessionEvent | null,
+    readSession: (everything: boolean) => WatchSessionEvent | null,
     callerSignal: AbortSignal,
-    projectMaterial?: (material: StoredMaterial) => Promise<MaterialBackupState | undefined> | MaterialBackupState | undefined,
+    backupState: (material: StoredMaterial) => Promise<MaterialBackupState | undefined>,
   ): AsyncIterable<WatchEvent> {
     const key = workspaceKey(cwd)
     const signal = AbortSignal.any([callerSignal, this.lifetime.signal])
@@ -224,7 +207,6 @@ export class WorkbenchStore {
     this.workspaceListeners.set(key, wsListeners)
     const sessListeners = this.sessionListeners.get(sessionId) ?? new Set<() => void>()
     this.sessionListeners.set(sessionId, sessListeners)
-    const readSession = openSession()
 
     let recordDirty = true
     let sessionDirty = true
@@ -241,12 +223,21 @@ export class WorkbenchStore {
       sessionDirty = true
       wake?.()
     }
-    const onAbort = () => {
+    // Also when nobody asks for the next event any more, which leaves the rest of this function waiting for good.
+    const leave = () => {
+      if (!wsListeners.delete(onWorkspaceChange)) return
+      signal.removeEventListener('abort', leave)
+      if (wsListeners.size === 0) {
+        this.workspaceListeners.delete(key)
+        this.workspaceProjections.delete(key)
+      }
+      sessListeners.delete(onSessionChange)
+      if (sessListeners.size === 0) this.sessionListeners.delete(sessionId)
       wake?.()
     }
     wsListeners.add(onWorkspaceChange)
     sessListeners.add(onSessionChange)
-    signal.addEventListener('abort', onAbort, { once: true })
+    signal.addEventListener('abort', leave)
     try {
       while (!signal.aborted) {
         if (!recordDirty && !sessionDirty) await new Promise<void>((resolve) => { wake = resolve })
@@ -257,7 +248,7 @@ export class WorkbenchStore {
           const targetGen = this.workspaceGenerations.get(key) ?? 0
           let projected: WorkspaceProjectionData
           try {
-            projected = await raceAbort(this.loadWorkspaceProjection(key, cwd, targetGen, projectMaterial), signal)
+            projected = await raceAbort(this.loadWorkspaceProjection(key, cwd, targetGen, backupState), signal)
           } catch (error) {
             if (signal.aborted) return
             throw error
@@ -284,14 +275,7 @@ export class WorkbenchStore {
         if (event !== null) yield event
       }
     } finally {
-      signal.removeEventListener('abort', onAbort)
-      wsListeners.delete(onWorkspaceChange)
-      if (wsListeners.size === 0) {
-        this.workspaceListeners.delete(key)
-        this.workspaceProjections.delete(key)
-      }
-      sessListeners.delete(onSessionChange)
-      if (sessListeners.size === 0) this.sessionListeners.delete(sessionId)
+      leave()
     }
   }
 
@@ -299,29 +283,30 @@ export class WorkbenchStore {
     key: string,
     cwd: string,
     gen: number,
-    projectMaterial?: (material: StoredMaterial) => Promise<MaterialBackupState | undefined> | MaterialBackupState | undefined,
+    backupState: (material: StoredMaterial) => Promise<MaterialBackupState | undefined>,
   ): Promise<WorkspaceProjectionData> {
-    const hasProjector = Boolean(projectMaterial)
     const existing = this.workspaceProjections.get(key)
-    if (existing && existing.gen === gen && existing.hasProjector === hasProjector) {
-      return existing.promise
-    }
+    if (existing?.gen === gen) return existing.promise
     const promise = (async () => {
       const record = await this.read(cwd, this.lifetime.signal)
       this.lifetime.signal.throwIfAborted()
       const materials = await Promise.all(record.materials.map(async ({ attachmentId, image, ...material }, index) => {
-        const backupState = projectMaterial ? await projectMaterial(record.materials[index]!) : undefined
-        return backupState !== undefined ? { ...material, backupState } : material
+        const state = await backupState(record.materials[index]!)
+        return state !== undefined ? { ...material, backupState: state } : material
       }))
       this.lifetime.signal.throwIfAborted()
       return { materials, annotations: record.annotations }
     })()
-    const entry = { gen, hasProjector, promise }
+    const entry = { gen, promise }
     this.workspaceProjections.set(key, entry)
     void promise.catch(() => {
       if (this.workspaceProjections.get(key) === entry) this.workspaceProjections.delete(key)
     })
     return promise
+  }
+
+  private filePath(key: string): string {
+    return join(key, this.dirName, 'workbench.json')
   }
 
   async close(): Promise<void> {
