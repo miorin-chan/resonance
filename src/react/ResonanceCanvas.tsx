@@ -1,11 +1,11 @@
 import { memo, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
+import type { CSSProperties, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import {
   boxIntersectsRect, boxVisibleInViewport, fitBoundsCamera, focusTopReadableCamera, screenToWorld, visibleWorldRect,
   type Box, type Camera, type ViewportInsets,
 } from '@miorin/spatial-canvas'
 import {
-  EdgesLayer, useSpatialCamera, ZoomRegistryContext, type BoxOverrides, type DrawEdges,
+  EdgesLayer, isOnSelectionHandle, TOUCH_SLOP, useSpatialCamera, ZoomRegistryContext, type BoxOverrides, type DrawEdges,
 } from '@miorin/spatial-canvas/react'
 import {
   activeAnnotationVersionOf, ANNOTATION_MAX_SIZE, ANNOTATION_MIN_SIZE, annotationVersionsOf,
@@ -31,7 +31,7 @@ import {
 } from './primitives.js'
 import { AnnotationIndex } from './AnnotationIndex.js'
 import {
-  annotationPreview, AnnotationNode, type AnnotationResizeAxis, type InlinedContextView,
+  annotationPreview, AnnotationNode, FINGER_HANDLES, type AnnotationResizeAxis, type InlinedContextView,
   type ReplyOptionSummary, type ReplyTargetSummary, type ResolvedSourceTarget,
 } from './AnnotationNode.js'
 import { ensureCanvasStyles } from './canvas-style.js'
@@ -184,17 +184,22 @@ type InlineComposerState = {
   readonly y: number
 }
 
-type Gesture =
-  | { readonly kind: 'marquee'; readonly startWX: number; readonly startWY: number; readonly currentWX: number; readonly currentWY: number }
-  | { readonly kind: 'moveMaterial'; readonly id: string; readonly startX: number; readonly startY: number; readonly originX: number; readonly originY: number; readonly originPinned: boolean; readonly moved: boolean }
-  | { readonly kind: 'resizeMaterial'; readonly id: string; readonly startX: number; readonly startY: number; readonly originX: number; readonly originY: number; readonly originW: number; readonly originH: number }
-  | { readonly kind: 'moveAnnotation'; readonly id: string; readonly startX: number; readonly startY: number; readonly originX: number; readonly originY: number; readonly originPinned: boolean; readonly moved: boolean }
+/** Where the pointer that owns a gesture went down. Other pointers have no part in the gesture. */
+interface Press {
+  readonly pointerId: number
+  readonly startX: number
+  readonly startY: number
+}
+
+type Gesture = Press & (
+  | { readonly kind: 'marquee'; readonly startWX: number; readonly startWY: number; readonly currentWX: number; readonly currentWY: number; readonly moved: boolean }
+  | { readonly kind: 'moveMaterial'; readonly id: string; readonly originX: number; readonly originY: number; readonly originPinned: boolean; readonly moved: boolean }
+  | { readonly kind: 'resizeMaterial'; readonly id: string; readonly originX: number; readonly originY: number; readonly originW: number; readonly originH: number; readonly moved: boolean }
+  | { readonly kind: 'moveAnnotation'; readonly id: string; readonly originX: number; readonly originY: number; readonly originPinned: boolean; readonly moved: boolean }
   | {
       readonly kind: 'resizeAnnotation'
       readonly id: string
       readonly axis: AnnotationResizeAxis
-      readonly startX: number
-      readonly startY: number
       readonly originX: number
       readonly originY: number
       readonly originW: number
@@ -207,6 +212,16 @@ type Gesture =
       readonly prevCustomHeight: string | undefined
       readonly moved: boolean
     }
+)
+
+function pressOf(event: ReactPointerEvent<HTMLElement>): Press {
+  return { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY }
+}
+
+/** Whether a press has become a drag. A finger drifts even in a tap, so it has to go further than a mouse. */
+function draggedBeyond(slop: number, { startX, startY }: Press, event: PointerEvent): boolean {
+  return Math.hypot(event.clientX - startX, event.clientY - startY) >= (event.pointerType === 'touch' ? TOUCH_SLOP : slop)
+}
 
 type UndoEntry =
   | { readonly kind: 'applyLayout'; readonly before: TidyLayoutPlan; readonly after: TidyLayoutPlan }
@@ -276,6 +291,18 @@ function resolveMaterialJumpMark(
     },
   })
 }
+
+const CANVAS_ITEMS = '.rc-reader-frame, .rc-annotation-node, .rc-inline-composer'
+const CANVAS_OVERLAYS = '.rc-hud-cluster, .rc-viewport-dock, .rc-reader-toolbar-dock, .rc-index-panel, .rc-selection-dock,'
+  + ' .rc-activity-drawer, .rc-composer-hint, .rc-banner'
+/** Where a finger has something else to drag than the canvas. */
+const FINGER_CONTROLS = `.rc-region-capture, .rc-reader-header, .rc-reader-resize, ${FINGER_HANDLES}, ${CANVAS_OVERLAYS}`
+/** What is no handle in a title: its buttons, and what lies between them. */
+const TITLE_BUTTONS = '.rc-world :is(a, button), .rc-version-stepper, .rc-node-actions, .rc-reader-actions'
+/** Where a finger scrolls what overflows: in the focused card, around a focused inline item, in documents, reply lists, and editors. */
+const FINGER_SCROLLS = '.rc-annotation-node:is([data-focused="true"], :has([data-focused="true"])), .rc-reader-body, .rc-reply-picker, textarea'
+/** Below this zoom, a finger cannot hit titles, buttons, and links on purpose, nor read what it would scroll. */
+const FINGER_MIN_ZOOM = 0.5
 
 /** Lists, editors, and the focused card's own overflow scroll themselves; elsewhere the wheel pans the canvas. */
 function scrollsNatively(event: WheelEvent): boolean {
@@ -717,6 +744,9 @@ export function ResonanceCanvas({
   const sectionRef = useRef<HTMLElement>(null)
   const hoverTimerRef = useRef<number | undefined>(undefined)
   const spaceHeldRef = useRef(false)
+  const touchedRef = useRef(false)
+  const fingerDraggedRef = useRef(false)
+  const dropGestureRef = useRef(() => {})
   const edgesDrawRef = useRef<DrawEdges | null>(null)
   const liveDomBoxOverridesRef = useRef(new Map<string, Box>())
   const getViewportInsets = useCallback((): ViewportInsets => {
@@ -729,6 +759,7 @@ export function ResonanceCanvas({
     getInsets: getViewportInsets,
     onFrame: (next) => edgesDrawRef.current?.(next, liveDomBoxOverridesRef.current),
     keepsWheel: (event) => !spaceHeldRef.current && scrollsNatively(event),
+    onPinchStart: () => dropGestureRef.current(),
   })
   const {
     camera, viewportSize, cameraRef, movingRef: cameraMovingRef, viewportSizeRef, viewportRef, worldRef,
@@ -1822,15 +1853,18 @@ export function ResonanceCanvas({
     }
 
     const onPointerMove = (event: PointerEvent) => {
+      // A mouse moves before it presses, so what a finger could not hit from afar is back in time for it.
+      // A pen that cannot hover gets it back with its second press.
+      sectionRef.current?.toggleAttribute('data-mouse', event.pointerType !== 'touch')
       const gesture = gestureRef.current
-      if (!gesture) return
+      if (gesture?.pointerId !== event.pointerId) return
       const zoom = cameraRef.current.zoom
 
       if (gesture.kind === 'marquee') {
         const rect = viewportRect()
-        if (!rect) return
+        if (!rect || !(gesture.moved || draggedBeyond(0, gesture, event))) return
         const world = screenToWorld(event.clientX, event.clientY, rect, cameraRef.current)
-        gestureRef.current = { ...gesture, currentWX: world.x, currentWY: world.y }
+        gestureRef.current = { ...gesture, currentWX: world.x, currentWY: world.y, moved: true }
         pendingMarquee = {
           x: Math.min(gesture.startWX, world.x),
           y: Math.min(gesture.startWY, world.y),
@@ -1844,7 +1878,7 @@ export function ResonanceCanvas({
       if (gesture.kind === 'moveMaterial') {
         const dx = (event.clientX - gesture.startX) / zoom
         const dy = (event.clientY - gesture.startY) / zoom
-        if (!gesture.moved && Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) < 4) return
+        if (!gesture.moved && !draggedBeyond(4, gesture, event)) return
         gestureRef.current = { ...gesture, moved: true }
         const pos = { x: Math.round(gesture.originX + dx), y: Math.round(gesture.originY + dy) }
         pendingDrag = {
@@ -1860,6 +1894,8 @@ export function ResonanceCanvas({
       }
 
       if (gesture.kind === 'resizeMaterial') {
+        if (!gesture.moved && !draggedBeyond(0, gesture, event)) return
+        gestureRef.current = { ...gesture, moved: true }
         const dw = (event.clientX - gesture.startX) / zoom
         const width = Math.round(Math.min(READER_MAX_SIZE.width, Math.max(READER_MIN_SIZE.width, gesture.originW + dw)))
         pendingResize = { id: gesture.id, x: gesture.originX, y: gesture.originY, width, height: gesture.originH }
@@ -1870,7 +1906,7 @@ export function ResonanceCanvas({
       if (gesture.kind === 'moveAnnotation') {
         const dx = (event.clientX - gesture.startX) / zoom
         const dy = (event.clientY - gesture.startY) / zoom
-        if (!gesture.moved && Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) < 4) return
+        if (!gesture.moved && !draggedBeyond(4, gesture, event)) return
         gestureRef.current = { ...gesture, moved: true }
         const pos = { x: Math.round(gesture.originX + dx), y: Math.round(gesture.originY + dy) }
         pendingDrag = {
@@ -1886,7 +1922,7 @@ export function ResonanceCanvas({
       }
 
       if (gesture.kind === 'resizeAnnotation') {
-        if (!gesture.moved && Math.hypot(event.clientX - gesture.startX, event.clientY - gesture.startY) < 3) return
+        if (!gesture.moved && !draggedBeyond(3, gesture, event)) return
         gestureRef.current = { ...gesture, moved: true }
         const dw = (event.clientX - gesture.startX) / zoom
         const dh = (event.clientY - gesture.startY) / zoom
@@ -1917,17 +1953,15 @@ export function ResonanceCanvas({
       }
     }
 
-    const onPointerUp = (event: PointerEvent) => {
-      const gesture = gestureRef.current
-      if (!gesture) return
+    const endGesture = (gesture: Gesture, cancelled: boolean) => {
       gestureRef.current = null
+      fingerDraggedRef.current = gesture.moved && touchedRef.current
       if (dragRaf) {
         window.cancelAnimationFrame(dragRaf)
         dragRaf = 0
       }
       if (gesture.kind === 'marquee') pendingMarquee = null
       flushPendingGesture()
-      const cancelled = event.type === 'pointercancel'
       const resizedCardEl = gesture.kind === 'resizeAnnotation' ? activeDragElRef.current : null
       resetLiveDomVisuals()
       if (sectionRef.current) {
@@ -2093,6 +2127,14 @@ export function ResonanceCanvas({
       }
     }
 
+    const onPointerUp = (event: PointerEvent) => {
+      const gesture = gestureRef.current
+      if (gesture?.pointerId === event.pointerId) endGesture(gesture, event.type === 'pointercancel')
+    }
+    dropGestureRef.current = () => {
+      if (gestureRef.current) endGesture(gestureRef.current, true)
+    }
+
     window.addEventListener('pointermove', onPointerMove)
     window.addEventListener('pointerup', onPointerUp)
     window.addEventListener('pointercancel', onPointerUp)
@@ -2116,8 +2158,65 @@ export function ResonanceCanvas({
     startPan(event)
   }
 
-  function onViewportPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+  function clearFocus() {
+    setFocusedId(null)
+    setIndexOpen(false)
+    setBackupPanelOpen(false)
+  }
+
+  function startMarquee(event: ReactPointerEvent<HTMLDivElement>) {
+    const rect = viewportRect()
+    if (!rect) return
+    const world = screenToWorld(event.clientX, event.clientY, rect, cameraRef.current)
+    gestureRef.current = {
+      ...pressOf(event),
+      kind: 'marquee',
+      startWX: world.x,
+      startWY: world.y,
+      currentWX: world.x,
+      currentWY: world.y,
+      moved: false,
+    }
+  }
+
+  /** A finger pans, or draws the marquee, wherever it lands, even on a button: a tap still clicks, and a long press still selects text. */
+  function onViewportPointerDownCapture(event: ReactPointerEvent<HTMLDivElement>) {
     syncViewportRect()
+    touchedRef.current = event.pointerType === 'touch'
+    fingerDraggedRef.current = false
+    sectionRef.current?.toggleAttribute('data-mouse', !touchedRef.current)
+    const target = event.target as HTMLElement
+    if (!touchedRef.current || !event.currentTarget.contains(target)) return
+    const holdsFinger = target.closest(FINGER_CONTROLS) && !target.closest(TITLE_BUTTONS)
+    if (isOnSelectionHandle(event, event.currentTarget.ownerDocument, cameraRef.current.zoom)) {
+      // Safari moves the end of the selection with this finger, so no title or edge under it may move as well.
+      if (holdsFinger) event.stopPropagation()
+      return
+    }
+    if (selecting) {
+      if (!target.closest(`.rc-region-capture, ${CANVAS_OVERLAYS}`)) startMarquee(event)
+      return
+    }
+    if (holdsFinger) return
+    startPan(event, cameraRef.current.zoom < FINGER_MIN_ZOOM ? null : target.closest(FINGER_SCROLLS))
+  }
+
+  /** Browsers still take a short drag for a tap, which would undo what a small selection frame has just selected, or give a field the focus. */
+  function onViewportClickCapture(event: ReactMouseEvent<HTMLDivElement>) {
+    if (!fingerDraggedRef.current || event.detail === 0) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
+
+  /** A finger may pan without losing the focus, so on a touch screen it is the tap that clears it. */
+  function onViewportClick(event: ReactMouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement
+    if (!touchedRef.current || selecting || !event.currentTarget.contains(target)) return
+    if (!target.closest(`${CANVAS_ITEMS}, ${CANVAS_OVERLAYS}`)) clearFocus()
+  }
+
+  function onViewportPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch') return
     if (event.button === 1 || (event.button === 0 && spaceHeld)) {
       event.preventDefault()
       replaceGestureWithPan(event)
@@ -2126,27 +2225,11 @@ export function ResonanceCanvas({
     if (event.button !== 0) return
     const target = event.target as HTMLElement
     if (selecting) {
-      if (target.closest('button, a, input, textarea, select, .rc-hud-cluster, .rc-viewport-dock, .rc-reader-toolbar-dock, .rc-index-panel, .rc-selection-dock, .rc-activity-drawer, .rc-composer-hint, .rc-inline-composer, .rc-banner')) {
-        return
-      }
-      const rect = viewportRect()
-      if (!rect) return
-      const world = screenToWorld(event.clientX, event.clientY, rect, cameraRef.current)
-      gestureRef.current = {
-        kind: 'marquee',
-        startWX: world.x,
-        startWY: world.y,
-        currentWX: world.x,
-        currentWY: world.y,
-      }
+      if (!target.closest(`button, a, input, textarea, select, ${CANVAS_OVERLAYS}`)) startMarquee(event)
       return
     }
-    if (target.closest('.rc-reader-frame, .rc-annotation-node, .rc-hud-cluster, .rc-viewport-dock, .rc-reader-toolbar-dock, .rc-index-panel, .rc-selection-dock, .rc-activity-drawer, .rc-composer-hint, .rc-inline-composer, .rc-banner')) {
-      return
-    }
-    setFocusedId(null)
-    setIndexOpen(false)
-    setBackupPanelOpen(false)
+    if (target.closest(`${CANVAS_ITEMS}, ${CANVAS_OVERLAYS}`)) return
+    clearFocus()
     replaceGestureWithPan(event)
   }
 
@@ -2470,7 +2553,8 @@ export function ResonanceCanvas({
     if (focusedIdRef.current !== null || cameraMovingRef.current) return
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = undefined
-      if (!cameraMovingRef.current) setHoveredId((prev) => (prev === id ? prev : id))
+      // A tap enters the card and focuses it at once.
+      if (focusedIdRef.current === null && !cameraMovingRef.current) setHoveredId((prev) => (prev === id ? prev : id))
     }, id === null ? 60 : 45)
   }, [])
 
@@ -2640,12 +2724,12 @@ export function ResonanceCanvas({
     const mat = materialsByIdRef.current.get(materialId)
     const box = materialBoxesRef.current.get(materialId)
     if (!mat || !box) return
+    setFrontMaterialId(materialId)
     activeDragElRef.current = worldRef.current?.querySelector<HTMLElement>(`[data-material-id="${CSS.escape(materialId)}"]`) ?? null
     gestureRef.current = {
+      ...pressOf(event),
       kind: 'moveMaterial',
       id: materialId,
-      startX: event.clientX,
-      startY: event.clientY,
       originX: box.x,
       originY: box.y,
       originPinned: mat.layout.pinned,
@@ -2655,16 +2739,17 @@ export function ResonanceCanvas({
 
   const handleStartResizeMaterial = useCallback((materialId: string, event: ReactPointerEvent<HTMLElement>) => {
     const box = materialBoxesRef.current.get(materialId)
-    if (!box) return
+    // In selection mode, a finger draws its frame from here too.
+    if (!box || gestureRef.current?.kind === 'marquee') return
     gestureRef.current = {
+      ...pressOf(event),
       kind: 'resizeMaterial',
       id: materialId,
-      startX: event.clientX,
-      startY: event.clientY,
       originX: box.x,
       originY: box.y,
       originW: box.width,
       originH: box.height,
+      moved: false,
     }
   }, [])
 
@@ -2693,10 +2778,9 @@ export function ResonanceCanvas({
     if (!ann) return
     activeDragElRef.current = cardElementsRef.current.get(id) ?? null
     gestureRef.current = {
+      ...pressOf(event),
       kind: 'moveAnnotation',
       id,
-      startX: event.clientX,
-      startY: event.clientY,
       originX: box?.x ?? ann.layout.x,
       originY: box?.y ?? ann.layout.y,
       originPinned: ann.layout.pinned,
@@ -2720,11 +2804,10 @@ export function ResonanceCanvas({
     const originW = box?.width ?? defaultW
     const fallbackH = estimateAnnotationHeight(ann, { isMaterialProxy, width: originW })
     gestureRef.current = {
+      ...pressOf(event),
       kind: 'resizeAnnotation',
       id,
       axis,
-      startX: event.clientX,
-      startY: event.clientY,
       originX: box?.x ?? ann.layout.x,
       originY: box?.y ?? ann.layout.y,
       originW,
@@ -3038,8 +3121,18 @@ export function ResonanceCanvas({
       data-conversation-composer-overlay={composerOverlay ? '' : undefined}
       data-selecting={selecting || undefined}
       data-panning={spaceHeld || undefined}
+      data-far={camera.zoom < FINGER_MIN_ZOOM || undefined}
     >
-      <div className="rc-viewport" ref={viewportRef} onPointerEnter={syncViewportRect} onPointerDown={onViewportPointerDown}>
+      <div
+        className="rc-viewport"
+        ref={viewportRef}
+        onPointerEnter={syncViewportRect}
+        onPointerDownCapture={onViewportPointerDownCapture}
+        onPointerDown={onViewportPointerDown}
+        onMouseDownCapture={onViewportClickCapture}
+        onClickCapture={onViewportClickCapture}
+        onClick={onViewportClick}
+      >
         <div ref={spatial.gridRef} className="rc-grid-backdrop" style={spatial.gridStyle()} />
 
         <ZoomRegistryContext.Provider value={spatial.zoomRegistry}>

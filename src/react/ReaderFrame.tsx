@@ -120,6 +120,9 @@ function selectedRange(root: HTMLElement | null): Range | null {
   return root.contains(range.startContainer) && root.contains(range.endContainer) ? range : null
 }
 
+/** Phones put a menu of their own 15 to 60 pixels above or below a selection. */
+const SELECTION_MENU_REACH = 68
+
 function selectionFabCoords(range: Range | null, container: HTMLElement | null): { readonly left: number; readonly top: number } | null {
   if (!range || !container) return null
   const hostRect = container.getBoundingClientRect()
@@ -129,6 +132,17 @@ function selectionFabCoords(range: Range | null, container: HTMLElement | null):
   const height = Math.max(1, container.offsetHeight || hostRect.height)
   const scaleX = hostRect.width / width
   const scaleY = hostRect.height / height
+  const viewport = container.closest('.dsh-resonance-canvas:not([data-mouse]) .rc-viewport')
+  if (viewport && window.matchMedia?.('(pointer: coarse)').matches) {
+    const view = viewport.getBoundingClientRect()
+    // The text is often larger than the screen, but the button has to stay on it, above everything that is docked at its lower end,
+    // and below the bar at the top, even where both leave no room between them.
+    const docks = Array.from(viewport.querySelectorAll('.rc-bottom-dock, .rc-viewport-dock'), (dock) => dock.getBoundingClientRect().top)
+    const [below, above, lowest] = [rangeRect.bottom + SELECTION_MENU_REACH, rangeRect.top - SELECTION_MENU_REACH - 28, Math.max(view.top + 56, Math.min(...docks) - 36)]
+    const x = Math.max(view.left + 8, Math.min(view.right - 128, rangeRect.left))
+    const y = Math.min(lowest, below > lowest && above >= view.top + 100 ? above : below)
+    return { left: Math.round((x - hostRect.left) / scaleX), top: Math.round((y - hostRect.top) / scaleY) }
+  }
   const relLeft = (rangeRect.left - hostRect.left) / scaleX
   const relTop = (rangeRect.top - hostRect.top) / scaleY
   const relBottom = (rangeRect.bottom - hostRect.top) / scaleY
@@ -573,6 +587,11 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
     !hasRichViewer || pulsedAnn?.anchor?.kind === 'article' || !pulsedAnn
   )
 
+  const awaitsTapRef = useRef(false)
+  function interact(target: HTMLElement) {
+    onInteract?.(material.id, !target.closest('.rc-highlight-rect, .rc-anchor-chip, .rc-text-mark, .rc-inplace-actions'))
+  }
+
   return (
     <section
       ref={frameRef}
@@ -587,9 +606,17 @@ export const ReaderFrame = memo(function ReaderFrame(props: ReaderFrameProps) {
       data-source-pulse={readerSourcePulse || undefined}
       style={{ left: x, top: y, width }}
       aria-label={material.name}
+      onPointerDownCapture={() => {
+        awaitsTapRef.current = false
+      }}
       onPointerDown={(event) => {
-        const clickingHighlight = Boolean((event.target as HTMLElement).closest('.rc-highlight-rect, .rc-anchor-chip, .rc-text-mark, .rc-inplace-actions'))
-        onInteract?.(material.id, !clickingHighlight)
+        // A finger may only pan or pinch the canvas, or move the reader, so the reader waits for a tap.
+        awaitsTapRef.current = event.pointerType === 'touch'
+        if (!awaitsTapRef.current) interact(event.target as HTMLElement)
+      }}
+      onClick={(event) => {
+        // A click of the keyboard or a script has no `detail`, and is no tap.
+        if (awaitsTapRef.current && event.detail !== 0) interact(event.target as HTMLElement)
       }}
     >
       <header
@@ -2198,9 +2225,10 @@ const PdfViewer = memo(function PdfViewer({
     setActiveTextPage((prev) => (prev === page ? prev : page))
   }, [])
 
-  const handlePdfPointerLeave = useCallback(() => {
+  const handlePdfPointerLeave = useCallback(({ pointerType }: PointerEvent) => {
     window.clearTimeout(textHoverTimerRef.current)
-    if (!selectedPageInfoRef.current) setActiveTextPage(null)
+    // A finger leaves whenever it lifts, and Safari may only then select the words under it, so they stay.
+    if (pointerType !== 'touch' && !selectedPageInfoRef.current) setActiveTextPage(null)
   }, [])
 
   const handlePanToMatchHit = useCallback((page: number, rect: Rect) => {
@@ -3189,6 +3217,17 @@ function RegionCapture({
   function pointAt(event: PointerEvent<HTMLDivElement>, bounds?: DOMRectReadOnly) {
     return normalizedPoint(event.clientX, event.clientY, bounds ?? event.currentTarget.getBoundingClientRect())
   }
+
+  useEffect(() => {
+    // A second finger pinches the canvas, and the first one does not draw any more.
+    const drop = (event: globalThis.PointerEvent) => {
+      if (event.isPrimary) return
+      pointer.current = null
+      setDragPreview(null)
+    }
+    window.addEventListener('pointerdown', drop, true)
+    return () => window.removeEventListener('pointerdown', drop, true)
+  }, [])
 
   function start(event: PointerEvent<HTMLDivElement>) {
     if (!event.isPrimary || event.button !== 0 || pointer.current) return

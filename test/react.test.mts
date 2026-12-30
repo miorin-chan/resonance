@@ -118,6 +118,28 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   }
   assert.match(ruleBlock('.dsh-resonance-canvas .rc-edges-layer'), /\bpointer-events:\s*none\s*;/)
   assert.match(ruleBlock('.dsh-resonance-canvas .rc-reader-frame'), /\bcontain:\s*layout\s+style\s*;/)
+  assert.match(ruleBlock('.dsh-resonance-canvas .rc-viewport'), /\btouch-action:\s*none\s*;/)
+  assert.match(ruleBlock('.dsh-resonance-canvas .rc-world *'), /\btouch-action:\s*none\s*;/, 'A box that scrolls must not hand fingers back to the browser')
+  const coarseRules = canvasStyleSrc.split('\n@media (pointer: coarse) {')[1] ?? ''
+  assert.match(coarseRules, / :is\(input, textarea\) \{\s*font-size: 16px;/, 'Safari zooms the page into a smaller field')
+  assert.match(coarseRules, /:not\(\[data-mouse\]\) \.rc-selection-fab \{\s*transform: scale\(calc\(1 \/ var\(--canvas-zoom, 1\)\)\);/, 'A button that grows with the canvas would leave the screen')
+  const raised = Number(coarseRules.match(/:not\(\[data-mouse\], \[data-selecting\]\) \.rc-reader-frame:has\(\.rc-selection-fab\) \{\s*z-index: (\d+);/)?.[1])
+  assert.ok(raised > zIndexOf(".dsh-resonance-canvas .rc-annotation-node[data-editing='true']"), 'A card below the reader must not hide the button')
+  for (const rules of [
+    coarseRules.match(/:not\(\[data-mouse\]\) :is\(\.rc-pdf-continuous, \.rc-pdf-text-layer\) \{([^}]*)\}/)?.[1] ?? '',
+    coarseRules.match(/\[data-selecting\]:not\(\[data-mouse\]\) \.rc-reader-body \* \{([^}]*)\}/)?.[1] ?? '',
+    ruleBlock('.dsh-resonance-canvas .rc-region-capture'),
+  ]) assert.match(rules, /\buser-select: none;/, 'A finger that rests before it pans, or draws a frame or a region, would select what is there')
+  assert.match(
+    coarseRules, /\[data-selecting\]:not\(\[data-mouse\]\) \.rc-viewport :is\(a, img\) \{\s*-webkit-touch-callout: none;\s*-webkit-user-drag: none;/,
+    'Where a finger rests and then draws a frame, Safari would open its menu for a link or an image, or drag it away',
+  )
+  assert.match(coarseRules, /\[data-selecting\]:not\(\[data-mouse\]\) \.rc-selection-fab \{\s*display: none;/, 'The button would lie in the way of the frame')
+  const far = coarseRules.match(/\[data-far\]:not\(\[data-mouse\]\) \.rc-world :is\(([^{]*)\) \{\s*pointer-events: none;/)?.[1] ?? ''
+  for (const part of [
+    '.rc-node-header', '.rc-article-head', '.rc-reader-header', "[role='separator']",
+    '.rc-annotation-node :is(a, button):not(.rc-node-editor *)', '.rc-markdown-surface-content :is(a, button)',
+  ]) assert.ok(far.includes(part), `From afar, ${part} leaves fingers to the canvas`)
   const worldZ = zIndexOf('.dsh-resonance-canvas .rc-world')
   const edgesZ = zIndexOf('.dsh-resonance-canvas .rc-edges-layer')
   const hudZ = zIndexOf('.dsh-resonance-canvas .rc-hud-bar')
@@ -186,7 +208,7 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
     write: false,
     plugins: [stubReactPlugin()],
   })
-  const { AnnotationNode } = await import(`data:text/javascript;base64,${Buffer.from(nodeBundle.outputFiles[0]!.text).toString('base64')}`)
+  const { AnnotationNode, FINGER_HANDLES } = await import(`data:text/javascript;base64,${Buffer.from(nodeBundle.outputFiles[0]!.text).toString('base64')}`)
   const expandedMat = {
     id: 'm1', code: 'M1', name: 'paper.pdf', format: 'pdf', mediaType: 'application/pdf',
     bytes: 1024, presentation: 'expanded', articleAnnotationId: 'a-proxy',
@@ -243,6 +265,30 @@ test('canvas sources preserve Rules of Hooks, memoization, GPU transforms, CSS i
   assert.equal(findElements(lodTree, rendersMarkdownText).length, 0)
   const focusedLodTree = AnnotationNode({ ...baseNodeProps, annotation: articleNote, material: expandedMat, replyTargets: [], lodCompact: true, focused: true, measuredHeight: 240 })
   assert.equal(findElements(focusedLodTree, rendersMarkdownText).length, 1)
+
+  // A finger moves and resizes only the focused card, and moves it only by its title. A mouse takes any card anywhere.
+  const taken = (pointerType: string, focused: boolean) => {
+    const holds: string[] = []
+    let part = ''
+    const card = AnnotationNode({
+      ...baseNodeProps, annotation: { ...articleNote, id: 'a-proxy' }, material: expandedMat, replyTargets: [], focused,
+      onStartMove: () => holds.push(part),
+      onStartResize: (_id: string, _event: unknown, axis: string) => holds.push(axis),
+    })
+    const closest = (selector: string) => (selector === FINGER_HANDLES
+      ? card.props['data-focused'] === true && FINGER_HANDLES.includes(`.${part}`)
+      : selector.split(', ').includes(`.${part}`))
+    const press = { button: 0, shiftKey: false, pointerType, target: { closest }, stopPropagation() {}, preventDefault() {} }
+    for (part of ['rc-node-header', 'rc-article-head', 'rc-node-body']) {
+      assert.ok(findElements(card, hasClass(part)).length > 0)
+      card.props.onPointerDown(press)
+    }
+    for (const handle of findElements(card, (el) => /\brc-annotation-resize/.test(el?.props?.className))) handle.props.onPointerDown(press)
+    return holds
+  }
+  assert.deepEqual(taken('touch', false), [])
+  assert.deepEqual(taken('touch', true), ['rc-node-header', 'rc-article-head', 'width', 'height', 'both'])
+  assert.deepEqual(taken('mouse', false), ['rc-node-header', 'rc-article-head', 'rc-node-body', 'width', 'height', 'both'])
 })
 
 test('PdfBitmapCache, MaterialBytesCache, PriorityRenderQueue, and SharedPdfWorkerPool manage budgets and leases', async () => {
@@ -400,7 +446,7 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
   const { ReaderToolbar } = await load('ReaderToolbar.js')
   const { AnnotationNode } = await load('AnnotationNode.js')
   const { AnnotationIndex } = await load('AnnotationIndex.js')
-  const { collectRenderedMarkdownSegments } = await load('ReaderFrame.js')
+  const { ReaderFrame, collectRenderedMarkdownSegments } = await load('ReaderFrame.js')
   const { STYLE_ATTR, canvasStyles, ensureCanvasStyles, removeCanvasStyles } = await load('canvas-style.js')
   const { ResonanceCanvas } = await load('ResonanceCanvas.js')
 
@@ -424,6 +470,29 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
   const paperTooltips = findElements(toolbarTree, (el) => el.type?.displayName === 'Tooltip' && el.props.portal === true && findElements(el.props.children, hasClass('rc-toolbar-paper')).length > 0)
   assert.equal(paperTooltips.length, 1)
   assert.equal(paperTooltips[0].props.label, 'Jump to M1 notes.md')
+
+  // A finger on a reader may only pan the canvas or move the reader, so the reader answers to a tap
+  const answers: boolean[] = []
+  const reader = ReaderFrame({
+    material: { id: 'm1', code: 'M1', name: 'notes.md', format: 'markdown', mediaType: 'text/markdown', bytes: 8, presentation: 'expanded', layout: { x: 0, y: 0, width: 680, height: 880, pinned: true } },
+    x: 0, y: 0, width: 680, height: 880, annotations: [], focusedAnnotationId: null, selectedIds: new Set(), lineageActiveIds: null,
+    focusRequest: null, dim: false, camera: null, viewportSize: null, t,
+    onInteract: (_id: string, clearFocus: boolean) => { answers.push(clearFocus) },
+  })
+  const touchReader = (pointerType: string, part: string, { stopped = false, detail = 1 } = {}) => {
+    const target = { closest: (selector: string) => selector.split(', ').includes(part) }
+    reader.props.onPointerDownCapture()
+    if (!stopped) reader.props.onPointerDown({ pointerType, target })
+    const pressed = answers.splice(0)
+    reader.props.onClick({ target, detail })
+    return [pressed, answers.splice(0)]
+  }
+  assert.deepEqual(touchReader('touch', '.rc-reader-body'), [[], [true]])
+  assert.deepEqual(touchReader('touch', '.rc-reader-header'), [[], [true]], 'the title may start a pinch or a drag')
+  assert.deepEqual(touchReader('touch', '.rc-reader-actions', { stopped: true }), [[], []], 'buttons keep their taps to themselves')
+  assert.deepEqual(touchReader('touch', '.rc-reader-body', { detail: 0 }), [[], []], 'the click of a key is not the tap that a finger still owes')
+  assert.deepEqual(touchReader('mouse', '.rc-reader-body'), [[true], []])
+  assert.deepEqual(touchReader('mouse', '.rc-text-mark'), [[false], []], 'a press on a highlight leaves the focus to its click')
 
   // Multi-version stepper & inline contexts
   const tEn = makeTranslator(LABELS.en)
@@ -479,6 +548,8 @@ test('MaterialsBackupPanel, ReaderToolbar, inline contexts, author colors, style
   ])
   const projected = collectRenderedMarkdownSegments(elemNode('DIV', [], [elemNode('P', [], [textNode('Since '), inlineKatex])]))
   assert.equal(projected.full, 'Since $E = mc^2$')
+
+  assert.equal(canvasStyles.replace(/-webkit-user-select: (\w+); user-select: \1;/g, '').includes('user-select'), false, 'Safari only knows -webkit-user-select')
 
   // Stylesheet refresh & removal
   assert.equal(STYLE_ATTR, 'data-dsh-resonance-styles')

@@ -214,6 +214,13 @@ function annotationQuote(anchor: Anchor | null): string | null {
   return anchor?.kind === 'text' || anchor?.kind === 'pdf-text' ? anchor.quote : null
 }
 
+/**
+ * Where a finger can move or resize a card: at the title and the edges of the one that a tap has focused, unless it is being edited.
+ * A finger that passes over other cards, or over the text of this one, pans the canvas instead.
+ */
+export const FINGER_HANDLES = '.rc-annotation-node[data-focused="true"] :is(.rc-node-header, .rc-article-head, [role="separator"])'
+  + ':not([data-editing] *)'
+
 export function annotationPreview(annotation: Annotation, material: MaterialSummary | undefined, t: Translate): string {
   const { anchor } = annotation
   const documentName = material?.name
@@ -1193,6 +1200,13 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
     ? (editError.kind === 'key' ? t(editError.key) : formatWorkbenchError(editError.error, 'annotationError', t))
     : null
 
+  function startResize(event: PointerEvent<HTMLElement>, axis: AnnotationResizeAxis) {
+    if (event.button !== 0 || selecting || event.shiftKey || (event.pointerType === 'touch' && !focused)) return
+    event.stopPropagation()
+    event.preventDefault()
+    onStartResize(id, event, axis)
+  }
+
   const lodMinHeight = compactView && height === undefined ? measuredHeight : undefined
   const showFoldControl = bodyOverflows && canSoftFold
   const softFolded = showFoldControl && !bodyExpanded
@@ -1236,6 +1250,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
         if (event.button !== 0 || editing || selecting || event.shiftKey) return
         const target = event.target as HTMLElement
         if (target.closest('button, a, input, textarea, label, summary, [data-no-drag]')) return
+        if (event.pointerType === 'touch' && !target.closest(FINGER_HANDLES)) return
         if (focused && target.closest('.rc-node-body, .rc-node-quote')) return
         onStartMove(id, event)
       }}
@@ -1505,12 +1520,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
             aria-label={t('resizeAnnotationWidth')}
             title={t('resizeAnnotationWidth')}
             data-no-drag=""
-            onPointerDown={(event) => {
-              if (event.button !== 0 || selecting || event.shiftKey) return
-              event.stopPropagation()
-              event.preventDefault()
-              onStartResize(id, event, 'width')
-            }}
+            onPointerDown={(event) => startResize(event, 'width')}
             onClick={(event) => {
               if (selecting || event.shiftKey) return
               event.stopPropagation()
@@ -1528,12 +1538,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
             aria-label={t('resizeAnnotationHeight')}
             title={t('resizeAnnotationHeight')}
             data-no-drag=""
-            onPointerDown={(event) => {
-              if (event.button !== 0 || selecting || event.shiftKey) return
-              event.stopPropagation()
-              event.preventDefault()
-              onStartResize(id, event, 'height')
-            }}
+            onPointerDown={(event) => startResize(event, 'height')}
             onClick={(event) => {
               if (selecting || event.shiftKey) return
               event.stopPropagation()
@@ -1550,12 +1555,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
             aria-label={t('resizeAnnotation')}
             title={t('resizeAnnotation')}
             data-no-drag=""
-            onPointerDown={(event) => {
-              if (event.button !== 0 || selecting || event.shiftKey) return
-              event.stopPropagation()
-              event.preventDefault()
-              onStartResize(id, event, 'both')
-            }}
+            onPointerDown={(event) => startResize(event, 'both')}
             onClick={(event) => {
               if (selecting || event.shiftKey) return
               event.stopPropagation()

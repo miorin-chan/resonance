@@ -1,3 +1,4 @@
+/** Safari only knows `-webkit-user-select`, so every `user-select` gets a twin. */
 export const canvasStyles: string = `
 .dsh-resonance-canvas {
   position: relative;
@@ -65,7 +66,14 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
      which would shift the HUD out of view. */
   overflow: clip;
   cursor: grab;
+  /* Fingers pan and zoom the canvas, not the page. */
+  touch-action: none;
   user-select: none;
+}
+
+/* A scroll container gives fingers back to the browser, so the rule has to reach everything on the canvas. */
+.dsh-resonance-canvas .rc-world * {
+  touch-action: none;
 }
 
 .dsh-resonance-canvas[data-selecting='true'] .rc-viewport {
@@ -958,7 +966,7 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
 
 .dsh-resonance-canvas .rc-region-capture {
   cursor: crosshair;
-  touch-action: none;
+  user-select: none;
 }
 
 .dsh-resonance-canvas .rc-region-preview {
@@ -1062,7 +1070,6 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   inset-inline-end: -5px;
   width: 10px;
   cursor: ew-resize;
-  touch-action: none;
   user-select: none;
   z-index: 2;
 }
@@ -1085,7 +1092,6 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   inset-block-end: -5px;
   height: 10px;
   cursor: ns-resize;
-  touch-action: none;
   user-select: none;
   z-index: 2;
 }
@@ -1113,7 +1119,6 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
   color: var(--dsw-alias-label-tertiary, var(--dsw-alias-border-l2));
   opacity: 0.42;
   cursor: nwse-resize;
-  touch-action: none;
   user-select: none;
   z-index: 3;
   transition: opacity 0.14s ease, color 0.14s ease;
@@ -2789,7 +2794,53 @@ body[data-ds-dark-theme] .dsh-resonance-canvas {
     inset-block-start: 96px;
   }
 }
-`
+
+@media (pointer: coarse) {
+  /* Safari zooms the whole page into a smaller field, and fingers on the canvas cannot zoom it back. */
+  .dsh-resonance-canvas .rc-viewport :is(input, textarea) {
+    font-size: 16px;
+  }
+
+  .dsh-resonance-canvas:not([data-mouse]) .rc-selection-fab {
+    transform: scale(calc(1 / var(--canvas-zoom, 1)));
+  }
+
+  /* The button may stand beyond the end of its reader, where a card would hide it. The frame of the selection mode has to stay above. */
+  .dsh-resonance-canvas:not([data-mouse], [data-selecting]) .rc-reader-frame:has(.rc-selection-fab) {
+    z-index: 7;
+  }
+
+  /* On a paper only words can be selected. Beside them Safari would take the whole page when a finger rests before it pans. */
+  .dsh-resonance-canvas:not([data-mouse]) :is(.rc-pdf-continuous, .rc-pdf-text-layer) {
+    user-select: none;
+  }
+
+  /* In selection mode a finger draws a frame from anywhere. Resting on a text first must not select in it. */
+  .dsh-resonance-canvas[data-selecting]:not([data-mouse]) .rc-reader-body,
+  .dsh-resonance-canvas[data-selecting]:not([data-mouse]) .rc-reader-body * {
+    user-select: none;
+  }
+
+  /* Nor may Safari open its menu for a link or an image there, or drag it away. */
+  .dsh-resonance-canvas[data-selecting]:not([data-mouse]) .rc-viewport :is(a, img) {
+    -webkit-touch-callout: none;
+    -webkit-user-drag: none;
+  }
+
+  /* What was selected before does not show until that mode ends. */
+  .dsh-resonance-canvas[data-selecting]:not([data-mouse]) .rc-selection-fab {
+    display: none;
+  }
+
+  /* From afar, a finger only pans, zooms, and picks: it cannot tell a title, a button, or a link from what is around it. */
+  .dsh-resonance-canvas[data-far]:not([data-mouse]) .rc-world :is(
+    .rc-node-header, .rc-article-head, .rc-reader-header, [role='separator'],
+    .rc-annotation-node :is(a, button):not(.rc-node-editor *), .rc-markdown-surface-content :is(a, button)
+  ) {
+    pointer-events: none;
+  }
+}
+`.replace(/\buser-select: \w+;/g, '-webkit-$& $&')
 
 export const STYLE_ATTR = 'data-dsh-resonance-styles'
 

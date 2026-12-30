@@ -23,8 +23,8 @@
 | `@miorin/resonance/node`（含 `./node/pdf-worker`） | Node.js 22.18+ / 24+ | 原子串行 `WorkbenchStore`（默认 `.dsh/resonance`，支持自定义目录名）、`MaterialBlobStore` 接口与本地目录参考实现 `createDirectoryBlobStore`、工作区写时复制备份、引文偏移与 PDF 矩形定位、`PdfWorkerClient`、`readPdfAsset`、结构化 `ActivityTracker`、以及框架无关的 `createWorkbenchTools`。 |
 | `@miorin/resonance/react` | 浏览器 / React 18–19 | `<ResonanceCanvas>`、多格式展开阅读器（PDF/Markdown/文本/图片）、浮空阅读工具条、批注节点与版本步进器、选区动作条、活动抽屉、样式生命周期与可插拔 `ResonancePrimitives`（内置零宿主依赖的默认原语实现）。 |
 
-相机、手势、点阵与连线画布来自 `@miorin/spatial-canvas`；
-本包只提供回复连线的内容（`buildReplyEdges`）、哪些元素保留滚轮，以及卡片自己的手势。
+相机、手势、点阵与连线画布来自 `@miorin/spatial-canvas`；本包只提供回复连线的内容（`buildReplyEdges`）、
+哪些元素保留滚轮、手指在哪些元素上不平移画布，以及卡片自己的手势。
 
 ## 宿主适配契约
 
