@@ -1070,12 +1070,12 @@ function findRenderedTextRects(
         }
       }
       flushTextRun()
-      const rects = rawRects.map((r) => ({
-        x: (r.left - surfaceRect.left) / scaleX,
-        y: (r.top - surfaceRect.top) / scaleY,
-        width: r.width / scaleX,
-        height: r.height / scaleY,
-      })).filter((r) => r.width > 0.5 && r.height > 0.5)
+      // What a wide table has scrolled out of the reader leaves a mark without width at its side.
+      const inside = (x: number) => Math.max(0, Math.min(surface.offsetWidth, (x - surfaceRect.left) / scaleX))
+      const rects = rawRects.filter((r) => r.width / scaleX > 0.5 && r.height / scaleY > 0.5).map((r) => {
+        const x = inside(r.left)
+        return { x, y: (r.top - surfaceRect.top) / scaleY, width: inside(r.left + r.width) - x, height: r.height / scaleY }
+      })
       if (rects.length > 0) {
         matched.push({ annotation, rects })
       } else {
@@ -1208,11 +1208,17 @@ const TextAndMarkdownViewer = memo(function TextAndMarkdownViewer({
     const mdRoot = renderedContentRef.current
     const surface = containerRef.current
     if (!mdRoot || !surface) return
-    const result = findRenderedTextRects(mdRoot, surface, text, textHighlightsRef.current)
-    const nextMap = new Map<string, readonly RectBox[]>()
-    for (const item of result.matched) nextMap.set(item.annotation.id, item.rects)
-    setRenderedRectsById(nextMap)
-    setUnmatchedIds(result.unmatchedIds)
+    const measure = () => {
+      const result = findRenderedTextRects(mdRoot, surface, text, textHighlightsRef.current)
+      const nextMap = new Map<string, readonly RectBox[]>()
+      for (const item of result.matched) nextMap.set(item.annotation.id, item.rects)
+      setRenderedRectsById(nextMap)
+      setUnmatchedIds(result.unmatchedIds)
+    }
+    measure()
+    // Wide tables scroll under their marks. The event does not bubble.
+    surface.addEventListener('scroll', measure, true)
+    return () => surface.removeEventListener('scroll', measure, true)
   }, [mode, text, textHighlightKey])
 
   const renderedOverlays = useMemo(() => {

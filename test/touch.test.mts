@@ -47,7 +47,7 @@ const JSX = 'export const jsx = (type, props) => ({ type, props }); export const
 
 const bundled = build({
   stdin: {
-    contents: `export { AnnotationNode, FINGER_HANDLES } from './AnnotationNode.tsx'; export { PdfViewer, RegionCapture, selectionFabCoords } from './ReaderFrame.tsx'
+    contents: `export { AnnotationNode, FINGER_HANDLES } from './AnnotationNode.tsx'; export { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer } from './ReaderFrame.tsx'
       export { ResonanceCanvas } from './ResonanceCanvas.tsx'; export { mount } from 'react'`,
     resolveDir: resolve(import.meta.dirname, '../src/react'),
   },
@@ -58,7 +58,7 @@ const bundled = build({
       b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, ({ path }) => ({ path, namespace: 'live-react' }))
       b.onLoad({ filter: /.*/, namespace: 'live-react' }, ({ path }) => ({ contents: path === 'react' ? REACT : JSX }))
       // Parts of the reader that are nobody's business but its own, and this test's.
-      b.onLoad({ filter: /ReaderFrame\.tsx$/ }, async ({ path }) => ({ contents: `${await readFile(path, 'utf8')}\nexport { PdfViewer, RegionCapture, selectionFabCoords }`, loader: 'tsx' }))
+      b.onLoad({ filter: /ReaderFrame\.tsx$/ }, async ({ path }) => ({ contents: `${await readFile(path, 'utf8')}\nexport { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer }`, loader: 'tsx' }))
     },
   }],
 }).then(({ outputFiles }) => import(`data:text/javascript;base64,${Buffer.from(outputFiles[0]!.text).toString('base64')}`))
@@ -485,4 +485,34 @@ test('the words of a page stay when a finger lifts, because Safari may select th
   assert.equal(page().enableTextLayer, true)
   leave('mouse')
   assert.equal(page().enableTextLayer, false)
+})
+
+test('the marks of a document follow a wide table that scrolls under them', async () => {
+  const { TextAndMarkdownViewer, mount } = await bundled
+  openPage()
+  let [left, scrollTable] = [50, () => {}]
+  const ownerDocument = {
+    addEventListener() {}, removeEventListener() {}, getSelection: () => null,
+    createRange: () => ({ setStart() {}, setEnd() {}, getClientRects: () => [{ left, top: 10, width: 40, height: 10 }] }),
+  }
+  const surface = {
+    ownerDocument, offsetWidth: 100, offsetHeight: 100, getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    // The event does not bubble, so only a capturing listener hears of the table inside.
+    addEventListener: (_type: 'scroll', listener: () => void, capture = false) => { if (capture) scrollTable = listener }, removeEventListener() {},
+  }
+  const draw = mount(TextAndMarkdownViewer, {
+    t: createTranslator('en'), material: { id: 'm1', format: 'markdown' }, text: 'a table', bodyRef: { current: null }, onToolbarState() {},
+    annotations: [{ id: 'a1', text: 'A note', anchor: { kind: 'text', start: 2, end: 7, quote: 'table' } }], selectedIds: new Set(), lineageActiveIds: null,
+  }, (tree: unknown) => {
+    all(tree, classed('rc-markdown-surface'))[0]!.ref.current = surface
+    all(tree, (props) => 'contentRef' in props)[0]!.contentRef.current = { ownerDocument, childNodes: [{ nodeType: 3, data: 'a table' }] }
+  })
+  const marks = () => all(draw(), classed('rc-highlight-rect')).map(({ style }) => [style.left, style.width])
+  assert.deepEqual(marks(), [[50, 40]])
+  // Nothing of a mark shows beside the reader, but it stays there for its edge and for a jump to it.
+  for (const [to, mark] of [[-10, [0, 30]], [-60, [0, 0]], [80, [80, 20]], [120, [100, 0]]] as const) {
+    left = to
+    scrollTable()
+    assert.deepEqual(marks(), [mark])
+  }
 })
