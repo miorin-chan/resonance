@@ -52,8 +52,12 @@ export async function bundle(contents: string): Promise<any> {
       setup(b) {
         b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, ({ path }) => ({ path, namespace: 'live-react' }))
         b.onLoad({ filter: /.*/, namespace: 'live-react' }, ({ path }) => ({ contents: path === 'react' ? REACT : JSX }))
-        // Parts of the reader that are nobody's business but its own, and the tests'.
-        b.onLoad({ filter: /ReaderFrame\.tsx$/ }, async ({ path }) => ({ contents: `${await readFile(path, 'utf8')}\nexport { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer }`, loader: 'tsx' }))
+        // Parts that are nobody's business but their own file's, and the tests'.
+        for (const [file, parts] of [
+          [/ReaderFrame\.tsx$/, 'PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer'], [/AnnotationNode\.tsx$/, 'InlineContextItem'],
+        ] as const) {
+          b.onLoad({ filter: file }, async ({ path }) => ({ contents: `${await readFile(path, 'utf8')}\nexport { ${parts} }`, loader: 'tsx' }))
+        }
       },
     }],
   })
@@ -72,7 +76,7 @@ export const openPage = () => {
     setTimeout, clearTimeout, requestAnimationFrame: (run: () => void) => { run(); return 0 }, cancelAnimationFrame() {},
   })
   return Object.assign(globalThis, {
-    window: page, ResizeObserver: class { observe() {} disconnect() {} }, getComputedStyle: () => ({ overflowX: 'auto', overflowY: 'auto' }),
+    window: page, ResizeObserver: class { observe() {} disconnect() {} }, getComputedStyle: () => ({ overflowX: 'auto', overflowY: 'auto', getPropertyValue: () => '' }),
     CSS: { supports: () => true },
   }).window
 }

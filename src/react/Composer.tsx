@@ -185,8 +185,7 @@ export const Composer = memo(function Composer({ files, dropping, setFiles, onSu
             attach([...pasted])
           }}
           onKeyDown={(e) => {
-            // Safari reports the key that ends an IME composition only by this code.
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key !== 'Enter' || e.shiftKey) return
             // On a phone the key starts a new line, as in every other text there.
             if (!e.metaKey && !e.ctrlKey && matchMedia('(pointer: coarse)').matches) return
             e.preventDefault()

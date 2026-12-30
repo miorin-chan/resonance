@@ -79,7 +79,6 @@ export interface AnnotationNodeProps {
   readonly height?: number
   readonly measuredHeight?: number
   readonly lodCompact?: boolean
-  readonly resizing?: boolean
   readonly material: MaterialSummary | undefined
   readonly replyTargets: readonly ReplyTargetSummary[]
   readonly citingCount?: number
@@ -111,6 +110,8 @@ export interface AnnotationNodeProps {
   onCycleInlineHost?(inlinedId: string, currentHostId: string): void
   onJumpToAnchor(annotation: Annotation): void
   onExpandMaterial(materialId: string): Promise<void>
+  /** An editor has opened in the card. The result is called when it closes. */
+  onOpenEditor(cardId: string): () => void
   onEdit(id: string, revision: number, input: AnnotationInput): Promise<void>
   onSelectVersion?(id: string, revision: number, version: number): Promise<void>
   onKeep(id: string, revision: number): Promise<void>
@@ -562,7 +563,7 @@ const InlineContextItem = memo(function InlineContextItem({
   hostId, hostWidth, view, selecting, busy, running, showMaterialCode, mdLabels,
   getReplyOptions, onSelectToggle, onFocus, onHover, onHoverSource,
   onJumpToAnnotation, onJumpToAnchor, onStartReply, onSummonOne, onPresentAnnotation,
-  onCycleInlineHost, onEdit, onSelectVersion, onKeep, onDelete, t,
+  onCycleInlineHost, onOpenEditor, onEdit, onSelectVersion, onKeep, onDelete, t,
 }: {
   readonly hostId: string
   readonly hostWidth: number
@@ -583,6 +584,7 @@ const InlineContextItem = memo(function InlineContextItem({
   onSummonOne?(id: string): void
   onPresentAnnotation?(id: string, presentation: AnnotationPresentation): Promise<void>
   onCycleInlineHost?(inlinedId: string, currentHostId: string): void
+  onOpenEditor(cardId: string): () => void
   onEdit(id: string, revision: number, input: AnnotationInput): Promise<void>
   onSelectVersion?(id: string, revision: number, version: number): Promise<void>
   onKeep(id: string, revision: number): Promise<void>
@@ -622,6 +624,7 @@ const InlineContextItem = memo(function InlineContextItem({
   const itemRef = useRef<HTMLDivElement>(null)
   const bodyInnerRef = useRef<HTMLDivElement>(null)
   const editTextareaRef = useRef<HTMLTextAreaElement>(null)
+  useEffect(() => (editing ? onOpenEditor(hostId) : undefined), [editing, hostId, onOpenEditor])
 
   const showBodyText = Boolean(text.trim())
   const canSoftFold = showBodyText && !editing && !collapsed
@@ -1009,14 +1012,14 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
     EditIcon, ThinkIcon, TrashIcon,
   } = primitives
   const {
-    annotation, x, y, width, height, measuredHeight, lodCompact = false, resizing = false,
+    annotation, x, y, width, height, measuredHeight, lodCompact = false,
     material, replyTargets, citingCount = 0, inlinedContexts,
     selected, focused, front, selecting, lineageState, turnBadge, inPlaceCount = 0,
     showMaterialCode = false, sourceTargetActive = false, resolvedSourceTarget = null, busy, running = false,
     getReplyOptions, onSelectToggle, onFocus, onJumpToAnnotation, onHover, onHoverSource,
     onStartMove, onStartResize, onResetSize, onStartReply, onSummonOne,
     onPresentAnnotation, onCycleInlineHost,
-    onJumpToAnchor, onExpandMaterial, onEdit, onSelectVersion, onKeep, onDelete, onMeasureHeight,
+    onJumpToAnchor, onExpandMaterial, onOpenEditor, onEdit, onSelectVersion, onKeep, onDelete, onMeasureHeight,
     registerMeasureElement, t,
   } = props
 
@@ -1045,6 +1048,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
   const bodyInnerRef = useRef<HTMLDivElement>(null)
   const editTextareaRef = useRef<HTMLTextAreaElement>(null)
   const lastMeasuredRef = useRef(-1)
+  useEffect(() => (editing ? onOpenEditor(id) : undefined), [editing, id, onOpenEditor])
   const mdLabels = useMemo(() => markdownLabels(t), [t])
   const compactView = lodCompact && !editing && !focused
   const preview = useMemo(
@@ -1237,7 +1241,6 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
       data-custom-height={useFixedHeight || undefined}
       data-soft-folded={softFolded || undefined}
       data-body-expanded={(showFoldControl && bodyExpanded) || undefined}
-      data-resizing={resizing || undefined}
       data-lineage={lineageState}
       data-turn-badge={turnBadge ?? undefined}
       data-pending-deletion={pendingDeletion || undefined}
@@ -1415,6 +1418,7 @@ export const AnnotationNode = memo(function AnnotationNode(props: AnnotationNode
                 onSummonOne={onSummonOne}
                 onPresentAnnotation={onPresentAnnotation}
                 onCycleInlineHost={onCycleInlineHost}
+                onOpenEditor={onOpenEditor}
                 onEdit={onEdit}
                 onSelectVersion={onSelectVersion}
                 onKeep={onKeep}

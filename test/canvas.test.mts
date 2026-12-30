@@ -6,7 +6,8 @@ import { build } from 'esbuild'
 import { BYTE_LIMIT, createTranslator, MAX_FILES, MAX_TEXT, WorkbenchError, type Submission } from '../dist/core/index.js'
 import { all, bundle, classed, openPage } from './live-react.mts'
 
-const bundled = bundle(`export { Composer } from './Composer.tsx'; export { ReaderFrame } from './ReaderFrame.tsx'
+const bundled = bundle(`export { InlineContextItem } from './AnnotationNode.tsx'; export { Composer } from './Composer.tsx'
+  export { usePendingChoices } from './pending-choices.ts'; export { ReaderFrame } from './ReaderFrame.tsx'
   export { ResonanceCanvas } from './ResonanceCanvas.tsx'; export { defaultResonancePrimitives } from './primitives.tsx'`)
 const t = createTranslator('en')
 const settle = () => new Promise((done) => { setImmediate(done) })
@@ -26,7 +27,7 @@ class PageElement extends PageNode {
 }
 
 /** A canvas in a page with other things, and what the canvas sends. */
-async function openCanvas(watch: (signal: AbortSignal) => AsyncIterable<unknown>, api: object = {}) {
+async function openCanvas(watch: (signal: AbortSignal) => AsyncIterable<unknown>, api: object = {}, viewport: object | null = null) {
   const { ResonanceCanvas, mount } = await bundled
   const page = openPage()
   Object.assign(globalThis, { Node: PageNode, HTMLElement: PageElement })
@@ -34,6 +35,7 @@ async function openCanvas(watch: (signal: AbortSignal) => AsyncIterable<unknown>
   const section = { ownerDocument: {}, dataset: {}, hovered: false, matches() { return this.hovered }, contains: (node: unknown) => node === inside }
   const draw = mount(ResonanceCanvas, { t, api: { input: { kind: 'host' }, watch, ...api } }, (tree: unknown) => {
     all(tree, classed('resonance-canvas'))[0]!.ref.current = section
+    all(tree, classed('rc-viewport'))[0]!.ref.current = viewport
   })
   draw()
   await settle()
@@ -85,6 +87,73 @@ test('keys go to the canvas that people use, and not to another part of the page
   section.hovered = true
   press('Shift')
   assert.deepEqual([press(' ', { code: 'Space' }), root()['data-selecting'], root()['data-panning'], undo()], [true, true, true, false])
+})
+
+test('Enter and Escape reach no field while people write with an input method', async () => {
+  const { root } = await openCanvas(async function* () { yield snapshot(note); await new Promise(() => {}) })
+  const arrives = (event: object) => {
+    let through = true
+    root().onKeyDownCapture({ nativeEvent: {}, stopPropagation() { through = false }, ...event })
+    return through
+  }
+  assert.deepEqual([arrives({}), arrives({ nativeEvent: { isComposing: true } }), arrives({ keyCode: 229 })], [true, false, false])
+})
+
+test('a card with an open editor stays and stays whole, however far away it is', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const viewport = Object.assign(new EventTarget(), {
+    clientWidth: 1000, clientHeight: 800, ownerDocument: new EventTarget(), contains: () => true, getBoundingClientRect: () => ({ left: 0, top: 0 }),
+  })
+  let show = (_event: object) => {}
+  const { draw } = await openCanvas(async function* () {
+    yield snapshot(note)
+    yield await new Promise<object>((done) => { show = done })
+    await new Promise(() => {})
+  }, {}, viewport)
+  const card = () => all(draw(), (props) => props.annotation?.id === 'a1')[0]
+  const { onOpenEditor } = card()!
+  show(snapshot({ ...note, layout: { x: 50_000, y: 0, pinned: true } }))
+  await settle()
+  assert.equal(card(), undefined, 'what nobody sees costs nothing')
+  const editors = [onOpenEditor('a1'), onOpenEditor('a1')]
+  for (let out = 0; out < 9; out++) viewport.dispatchEvent(Object.assign(new Event('wheel'), { ctrlKey: true, deltaY: 90, deltaMode: 0, clientX: 0, clientY: 0 }))
+  t.mock.timers.tick(1000)
+  for (const close of editors) {
+    assert.deepEqual([card()!.x, card()!.lodCompact], [50_000, false])
+    close()
+  }
+  assert.equal(card(), undefined)
+})
+
+test('the editor of a note that shows inside a card keeps that card', async () => {
+  const { InlineContextItem, mount } = await bundled
+  openPage()
+  const kept: string[] = []
+  const draw = mount(InlineContextItem, {
+    t, hostId: 'a2', hostWidth: 340, getReplyOptions: () => [], onOpenEditor: (id: string) => { kept.push(id) },
+    view: { annotation: note, replyTargets: [], hostCount: 1, direct: true, selected: false, focused: false, lineageActive: false, turnBadge: null, pulsed: false },
+  })
+  all(draw(), (props) => props['aria-label'] === 'Edit')[0]!.onClick({ stopPropagation() {} })
+  draw()
+  assert.deepEqual(kept, ['a2'])
+})
+
+test('what people choose holds until the server shows it, or anything newer, or nothing', async () => {
+  const { mount, usePendingChoices } = await bundled
+  let shown: number | undefined = 1
+  const draw = mount(() => usePendingChoices(() => shown, Object.is), {})
+  const choose = (...values: readonly number[]) => { for (const value of values) draw().choose('card', value) }
+  const after = (next: number | undefined) => {
+    shown = next
+    draw().settle()
+    return draw().choices.get('card')?.value
+  }
+  choose(2, 3, 4)
+  assert.deepEqual([after(2), after(3), after(4)], [4, 4, undefined])
+  choose(5, 4)
+  assert.equal(after(4), undefined, 'back where it was')
+  choose(6)
+  assert.equal(after(undefined), undefined, 'somebody has deleted it')
 })
 
 test('a lost connection comes back by itself, and a refusal waits for people', async (t) => {
@@ -233,6 +302,19 @@ test('what people send leaves the input box, and what fails stays there and keep
   assert.deepEqual([sent[3]!.text, sent[3]!.files], ['Why not?', [file]])
 })
 
+test('a note that failed and has other files by now is a new one', async () => {
+  const sent: Submission[] = []
+  const { enter, error, paste, props, type } = await openComposer(async (submission) => { sent.push(submission); throw new TypeError('Failed to fetch') })
+  const [wrong, right] = ['wrong.md', 'right.md'].map((name) => new File([], name)) as [File, File]
+  type('Why?')
+  paste([wrong], 'Files')
+  await enter()
+  props.files = [right]
+  assert.equal(error(), undefined)
+  await enter()
+  assert.deepEqual([sent[1]!.files, sent[1]!.id === sent[0]!.id], [[right], false])
+})
+
 test('a file that people drop while the box is sending belongs to the next note', async () => {
   const sent: Submission[] = []
   let answer = (_failure?: Error) => {}
@@ -299,7 +381,6 @@ test('Enter sends, except where it means something else', async () => {
     return sent
   }
   assert.deepEqual([await enters({}), await enters({ shiftKey: true }), await enters({ key: 'a' })], [1, 0, 0])
-  assert.deepEqual([await enters({ nativeEvent: { isComposing: true } }), await enters({ keyCode: 229 })], [0, 0], 'it ends a word in an input method')
   assert.deepEqual([await enters({}, true), await enters({ metaKey: true }, true)], [0, 1], 'on a phone it starts a new line')
 })
 

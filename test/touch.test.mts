@@ -39,12 +39,25 @@ async function openCanvas() {
     layout: { x: 1000, y: 0, pinned: true },
   }
   const activity = { run: { kind: 'idle' }, reasoning: '', focus: null, steps: [], turnCreatedIds: [], turnUpdatedIds: [] }
+  interface Layouts { readonly reader?: object; readonly card?: object }
+  let tell = (_layouts: Layouts) => {}
+  let refusal: Error | null = null
   const draw = mount(ResonanceCanvas, {
     t: createTranslator('en'),
     api: {
       input: { kind: 'host' },
-      async *watch() { yield { kind: 'snapshot', snapshot: { materials: [material], annotations: [annotation], activity } }; await new Promise(() => {}) },
-      mutate: async (operation: Mutation) => { sent.push(operation) },
+      async *watch() {
+        for (let layouts: Layouts = {}; ; layouts = await new Promise<Layouts>((done) => { tell = done })) {
+          yield { kind: 'snapshot', snapshot: {
+            materials: [layouts.reader ? { ...material, layout: layouts.reader } : material],
+            annotations: [layouts.card ? { ...annotation, layout: layouts.card } : annotation], activity,
+          } }
+        }
+      },
+      mutate: async (operation: Mutation) => {
+        if (refusal) throw refusal
+        sent.push(operation)
+      },
     },
   }, (tree: unknown) => {
     all(tree, classed('resonance-canvas'))[0]!.ref.current = section
@@ -52,8 +65,8 @@ async function openCanvas() {
   })
   const part = (found: (props: El['props']) => boolean) => all(draw(), found)[0]!
   const view = () => part(classed('rc-viewport'))
-  const reader = () => part((props) => props.material === material && 'onStartMove' in props)
-  const card = () => part((props) => props.annotation === annotation)
+  const reader = () => part((props) => props.material?.id === 'm1' && 'onStartMove' in props)
+  const card = () => part((props) => props.annotation?.id === 'a1')
 
   /** Goes through the page as in a browser: the gestures of the canvas, the viewport, the part itself, and the viewport again. Tells whether nothing stopped it. */
   const send = (type: 'PointerDown' | 'MouseDown' | 'Click', fields: object, { in: names, on, stops, box }: Spot) => {
@@ -72,11 +85,19 @@ async function openCanvas() {
   const pointer = (type: string, pointerId: number, clientX = 0, clientY = 0) => {
     page.dispatchEvent(Object.assign(new Event(type), { pointerType, pointerId, clientX, clientY }))
   }
+  const settle = () => new Promise((done) => { setImmediate(done) })
   draw()
   // The first snapshot arrives.
-  await new Promise((done) => { setImmediate(done) })
+  await settle()
   return {
-    sent, part, reader, card, attributes,
+    sent, part, reader, card, attributes, settle,
+    /** The server shows the card there, and the reader where it was or there. */
+    async show(card: object, reader?: object) {
+      tell({ card: { pinned: true, ...card }, ...(reader && { reader: { pinned: true, ...reader } }) })
+      await settle()
+    },
+    /** From now on the server refuses every change. */
+    refuse: () => { refusal = new Error('No.') },
     title: { in: ['.rc-reader-header'], on: (event) => reader().onStartMove('m1', event) } satisfies Spot,
     edge: { in: ['.rc-reader-resize'], on: (event) => reader().onStartResize('m1', event) } satisfies Spot,
     cardTitle: { in: ['.rc-annotation-node', FINGER_HANDLES], on: (event) => card().onStartMove('a1', event) } satisfies Spot,
@@ -178,6 +199,65 @@ test('a mouse drags sooner, and its clicks are its own', async () => {
   assert.deepEqual([canvas.click(), canvas.card().focused], [true, true])
   canvas.down(1, 500, 500)
   assert.equal(canvas.card().focused, false, 'its press on the empty canvas clears the focus')
+})
+
+test('a card stays where people drop it until the server shows it there, or anything newer', async () => {
+  const { card, cardTitle, down, move, part, refuse, settle, show, take, up } = await openCanvas()
+  take('mouse')
+  const at = () => [card().x, card().y]
+  const drag = async (dx: number) => {
+    down(1, 0, 0, cardTitle)
+    move(1, dx, 0)
+    up(1)
+    const shown = at()
+    await settle()
+    return shown
+  }
+  assert.deepEqual(await drag(100), [1100, 0])
+  await show({ x: 1000, y: 0 })
+  assert.deepEqual(at(), [1100, 0], 'what was on its way before says nothing about it')
+  assert.deepEqual(await drag(100), [1200, 0])
+  await show({ x: 1100, y: 0 })
+  assert.deepEqual(at(), [1200, 0], 'the first change has arrived, and the second has not')
+  await show({ x: 1200, y: 0 })
+  await show({ x: 500, y: 50 })
+  assert.deepEqual(at(), [500, 50], 'nothing holds it any more')
+
+  // The server only tells its latest state. What somebody did to the card a moment later is all that arrives.
+  await drag(100)
+  await show({ x: 300, y: 30 })
+  assert.deepEqual(at(), [300, 30])
+  await drag(100)
+  part((props) => props['aria-label'] === 'Undo').onClick()
+  assert.deepEqual(at(), [300, 30])
+  await settle()
+  await show({ x: 300, y: 30 })
+  await show({ x: 310, y: 30 })
+  assert.deepEqual(at(), [310, 30])
+
+  refuse()
+  assert.deepEqual([await drag(100), at()], [[410, 30], [310, 30]])
+})
+
+test('a reader stays where people drop it as well, and both keep the size that they give them', async () => {
+  const { card, cardEdge, down, edge, move, part, reader, show, take, title, up } = await openCanvas()
+  take('mouse')
+  const drag = (spot: Spot, dx: number) => {
+    down(1, 0, 0, spot)
+    move(1, dx, 0)
+    up(1)
+  }
+  const shown = () => [reader().x, reader().width, card().width]
+  drag({ ...edge, in: ['.rc-reader-frame'] }, 100)
+  drag(cardEdge, 50)
+  const width = shown()[2]
+  drag({ ...title, in: ['.rc-reader-frame'] }, 30)
+  assert.deepEqual([shown(), width > 50], [[30, 780, width], true])
+  await show({ x: 1000, y: 0, width }, { x: 30, y: 0, width: 780, height: 880 })
+  await show({ x: 1000, y: 0, width: 400 }, { x: 5, y: 0, width: 700, height: 880 })
+  assert.deepEqual(shown(), [5, 700, 400], 'nothing holds them any more')
+  part((props) => props['aria-label'] === 'Undo').onClick()
+  assert.equal(reader().x, 5, 'what is not on its way waits for the server')
 })
 
 test('a second finger drops what the first one drags', async () => {
@@ -349,11 +429,16 @@ test('a finger holds a card at its title and its edges once it has the focus, an
     ? all({ ...tree, props }, (inner) => parts!.split(', ').some((part) => matches(inner, part))) : []).map(({ className }) => className)
   assert.deepEqual(handles(mount(AnnotationNode, card)()), [])
 
-  const draw = mount(AnnotationNode, { ...card, focused: true })
+  let editors: readonly string[] = []
+  const draw = mount(AnnotationNode, {
+    ...card, focused: true, onOpenEditor: (id: string) => { editors = [...editors, id]; return () => { editors = editors.slice(1) } },
+  })
   assert.deepEqual(handles(draw()), ['rc-node-header', 'rc-annotation-resize-width', 'rc-annotation-resize-height', 'rc-annotation-resize'])
   all(draw(), (props) => props['aria-label'] === 'Edit')[0]!.onClick()
   assert.equal(all(draw(), classed('rc-node-editor')).length, 1)
-  assert.deepEqual(handles(draw()), [])
+  assert.deepEqual([handles(draw()), editors], [[], ['a1']])
+  all(draw(), classed('rc-textarea'))[0]!.onKeyDown({ key: 'Escape', preventDefault() {} })
+  assert.deepEqual([all(draw(), classed('rc-node-editor')).length, editors], [0, []])
 })
 
 test('a second finger drops the region that the first one draws, and the next finger draws again', async () => {
