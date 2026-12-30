@@ -2079,7 +2079,7 @@ export const canvasStyles: string = `
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: start;
-  gap: 10px;
+  column-gap: 4px;
   pointer-events: none;
   z-index: 8;
 }
@@ -2088,18 +2088,17 @@ export const canvasStyles: string = `
   display: flex;
   align-items: center;
   gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   pointer-events: auto;
 }
 
 .resonance-canvas .rc-hud-left {
   justify-self: start;
-  min-inline-size: 0;
 }
 
 .resonance-canvas .rc-hud-center {
   justify-self: center;
-  min-inline-size: 0;
-  max-inline-size: 100%;
 }
 
 .resonance-canvas .rc-hud-right {
@@ -2190,6 +2189,16 @@ export const canvasStyles: string = `
   color: var(--rc-accent);
 }
 
+/* Where the canvas is narrow, long words give way before the parts of the bar meet. */
+.resonance-canvas .rc-hud-bar :is(.rc-hud-island, .rc-hud-btn:not(.rc-hud-icon-btn), .rc-hud-label) {
+  min-inline-size: 0;
+}
+
+.resonance-canvas .rc-hud-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .resonance-canvas .rc-hud-btn[data-active='true'] .rc-hud-count {
   background: color-mix(in srgb, var(--rc-accent) 16%, transparent);
   color: var(--rc-accent);
@@ -2254,7 +2263,7 @@ export const canvasStyles: string = `
   inset-block-start: calc(100% + 6px);
   inset-inline-start: 50%;
   transform: translateX(-50%);
-  width: min(380px, calc(100vw - 40px));
+  width: min(380px, calc(100cqi - 40px));
   gap: 6px;
   padding: 8px;
   border-radius: 10px;
@@ -2393,7 +2402,7 @@ export const canvasStyles: string = `
 }
 
 .resonance-canvas .rc-selection-reply-popover {
-  width: min(460px, 92vw);
+  width: min(460px, 92cqi);
   padding: 10px 12px;
   border-radius: 12px;
   box-shadow: var(--rc-shadow-raised);
@@ -2409,7 +2418,7 @@ export const canvasStyles: string = `
 
 .resonance-canvas .rc-activity-drawer {
   width: auto;
-  max-inline-size: min(440px, calc(100vw - 32px));
+  max-inline-size: min(440px, calc(100cqi - 32px));
   overflow: hidden;
   border-radius: 12px;
 }
@@ -2420,7 +2429,7 @@ export const canvasStyles: string = `
 }
 
 .resonance-canvas .rc-activity-drawer[data-expanded='true'] {
-  width: min(440px, calc(100vw - 32px));
+  width: min(440px, calc(100cqi - 32px));
   box-shadow: var(--rc-shadow-raised);
 }
 
@@ -2650,7 +2659,7 @@ export const canvasStyles: string = `
   position: absolute;
   inset-block-start: 56px;
   inset-inline-start: 14px;
-  width: min(340px, calc(100% - 28px));
+  width: min(340px, calc(100% - 54px));
   max-block-size: min(460px, calc(100% - var(--rc-inset-bottom) - 120px));
   display: flex;
   flex-direction: column;
@@ -2826,7 +2835,7 @@ export const canvasStyles: string = `
 }
 
 .resonance-canvas .rc-backup-panel {
-  width: min(390px, calc(100% - 28px));
+  width: min(390px, calc(100% - 54px));
 }
 
 .resonance-canvas .rc-backup-footer {
@@ -3030,7 +3039,7 @@ export const canvasStyles: string = `
   }
 }
 
-@container (max-width: 680px) {
+@container (max-width: 800px) {
   .resonance-canvas .rc-hud-bar {
     grid-template-columns: minmax(0, 1fr) auto;
     row-gap: 8px;
@@ -3045,6 +3054,12 @@ export const canvasStyles: string = `
   .resonance-canvas .rc-banner-stack,
   .resonance-canvas .rc-index-panel {
     inset-block-start: 96px;
+  }
+}
+
+@container (max-width: 440px) {
+  .resonance-canvas .rc-hud-left .rc-hud-label {
+    display: none;
   }
 }
 
