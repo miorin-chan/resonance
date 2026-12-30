@@ -272,6 +272,9 @@ function draggedBeyond(slop: number, { startX, startY }: Press, event: PointerEv
   return Math.hypot(event.clientX - startX, event.clientY - startY) >= (event.pointerType === 'touch' ? TOUCH_SLOP : slop)
 }
 
+/** The notes from right before one is added. The server gives the new one its id, and its clock can differ from this page's. */
+type Others = ReadonlyMap<string, Annotation>
+
 type UndoEntry =
   | { readonly kind: 'applyLayout'; readonly before: TidyLayoutPlan; readonly after: TidyLayoutPlan }
   | { readonly kind: 'resizeMaterial'; readonly materialId: string; readonly before: { readonly width: number; readonly height: number }; readonly after: { readonly width: number; readonly height: number } }
@@ -281,12 +284,12 @@ type UndoEntry =
       readonly before: { readonly width: number | null; readonly height: number | null }
       readonly after: { readonly width: number | null; readonly height: number | null }
     }
-  | { readonly kind: 'addAnnotation'; readonly anchor: Anchor; readonly createdAfter: number }
+  | { readonly kind: 'addAnnotation'; readonly anchor: Anchor; readonly others: Others }
   | { readonly kind: 'selectVersion'; readonly id: string; readonly beforeVersion: number; readonly afterVersion: number }
   | { readonly kind: 'markDeletion'; readonly id: string; readonly beforePending: boolean; readonly afterPending: boolean }
   | { readonly kind: 'presentAnnotation'; readonly id: string; readonly before: AnnotationPresentation; readonly after: AnnotationPresentation }
   | { readonly kind: 'presentMaterial'; readonly materialId: string; readonly before: MaterialPresentation; readonly after: MaterialPresentation; readonly excerpt?: string }
-  | { readonly kind: 'deleteAnnotation'; readonly deleted: Annotation; readonly restoredAt?: number }
+  | { readonly kind: 'deleteAnnotation'; readonly deleted: Annotation; readonly others?: Others }
 
 function formatMarkSummaryDetail(mark: Annotation, material: MaterialSummary, t: Translate): string {
   const page = mark.anchor && 'page' in mark.anchor ? mark.anchor.page : undefined
@@ -884,7 +887,7 @@ export function ResonanceCanvas({
   const materialGeometriesRef = useRef(materialGeometries)
   materialGeometriesRef.current = materialGeometries
   const [toolbarStates, setToolbarStates] = useState<ReadonlyMap<string, ReaderToolbarState>>(() => new Map())
-  const pendingFocusAnchorRef = useRef<{ readonly anchor: Anchor; readonly createdAfter: number } | null>(null)
+  const pendingFocusAnchorRef = useRef<Anchor | null>(null)
 
   const marqueeRef = useRef<HTMLDivElement>(null)
   const gestureRef = useRef<Gesture | null>(null)
@@ -1314,6 +1317,8 @@ export function ResonanceCanvas({
   const pushUndo = useCallback((entry: UndoEntry) => {
     setUndoStack((prev) => [...prev.slice(-39), entry])
     setRedoStack([])
+    // Its button would take back this change, and not the deletion any more.
+    setDeleteToast(null)
   }, [])
   const pushUndoRef = useRef(pushUndo)
   pushUndoRef.current = pushUndo
@@ -1350,15 +1355,15 @@ export function ResonanceCanvas({
           const target = [...annotationsRef.current].reverse().find((item) => (
             item.text.trim() === ''
             && sameAnchor(item.anchor, entry.anchor)
-            && item.createdAt >= entry.createdAfter - 2000
+            && !entry.others.has(item.id)
           ))
           if (!target) return null
           await runMutationRef.current({ kind: 'delete', id: target.id, revision: target.revision })
           return entry
         }
-        const startedAt = Date.now()
+        const others = annotationsByIdRef.current
         await runMutationRef.current({ kind: 'add', annotation: { text: '', replyTo: [], anchor: entry.anchor } })
-        return { ...entry, createdAfter: startedAt }
+        return { ...entry, others }
       }
       case 'selectVersion': {
         const rev = revOf(entry.id)
@@ -1391,7 +1396,7 @@ export function ResonanceCanvas({
       }
       case 'deleteAnnotation': {
         if (direction === 'undo') {
-          const startedAt = Date.now()
+          const others = annotationsByIdRef.current
           if (entry.deleted.anchor?.kind === 'article') {
             await runMutationRef.current({
               kind: 'present',
@@ -1416,7 +1421,7 @@ export function ResonanceCanvas({
                 : {}),
             })
           }
-          return { ...entry, restoredAt: startedAt }
+          return { ...entry, others }
         }
         if (entry.deleted.anchor?.kind === 'article') {
           const mat = materialsByIdRef.current.get(entry.deleted.anchor.materialId)
@@ -1429,7 +1434,7 @@ export function ResonanceCanvas({
           item.text === entry.deleted.text
           && item.layout.x === entry.deleted.layout.x
           && item.layout.y === entry.deleted.layout.y
-          && (entry.restoredAt === undefined || item.createdAt >= entry.restoredAt - 2000)
+          && !entry.others?.has(item.id)
         ))
         if (!restored) return null
         await runMutationRef.current({ kind: 'delete', id: restored.id, revision: restored.revision })
@@ -1445,7 +1450,7 @@ export function ResonanceCanvas({
     setDeleteToast(null)
     try {
       const nextRedo = await applyUndoOrRedo('undo', entry)
-      setUndoStack((prev) => prev.slice(0, -1))
+      setUndoStack((prev) => prev.filter((other) => other !== entry))
       if (nextRedo) setRedoStack((prev) => [...prev.slice(-39), nextRedo])
     } catch {
       // Keep stack unchanged and surface error via runMutation
@@ -1626,7 +1631,7 @@ export function ResonanceCanvas({
 
       if (didAutoFitRef.current && viewportSize.width > 0 && viewportSize.height > 0) {
         const pending = pendingFocusAnchorRef.current
-        if (pending && addedUserAnnotation && sameAnchor(addedUserAnnotation.anchor, pending.anchor)) {
+        if (pending && addedUserAnnotation && sameAnchor(addedUserAnnotation.anchor, pending)) {
           pendingFocusAnchorRef.current = null
           setFocusedId(addedUserAnnotation.id)
         } else {
@@ -2378,11 +2383,11 @@ export function ResonanceCanvas({
   }
 
   async function createInPlaceAnchor(anchor: Anchor) {
-    const startedAt = Date.now()
-    pendingFocusAnchorRef.current = { anchor, createdAfter: startedAt }
+    const others = annotationsByIdRef.current
+    pendingFocusAnchorRef.current = anchor
     try {
       await runMutation({ kind: 'add', annotation: { text: '', replyTo: [], anchor } })
-      pushUndo({ kind: 'addAnnotation', anchor, createdAfter: startedAt })
+      pushUndo({ kind: 'addAnnotation', anchor, others })
     } catch {
       pendingFocusAnchorRef.current = null
     }
@@ -2414,10 +2419,14 @@ export function ResonanceCanvas({
       ? Math.round(matBox.x + matBox.width + 48)
       : Math.round((anchorBox?.x ?? parent.layout.x) + parentWidth + 52)
     const y = Math.round(anchorBox?.y ?? parent.layout.y)
-    setInlineText('')
     setInlineError(null)
     setInlineComposer({ kind: 'reply', parent, x, y })
     ensureBoxVisible({ x, y, width: 310, height: 220 }, 0.75)
+  }
+
+  function cancelReply() {
+    setInlineComposer(null)
+    setInlineText('')
   }
 
   async function submitInlineComposer() {
@@ -2822,7 +2831,7 @@ export function ResonanceCanvas({
       .then(() => pushUndoRef.current({ kind: 'resizeAnnotation', id, before, after }), () => undefined)
   }, [])
 
-  /** The cards that hold an open editor. What people write lives only in there, so the card stays, however far away it is. */
+  /** The cards that hold an open editor. What people write lives only in there, so the card stays, wherever it is and even if its paper opens. */
   const [cardsWithEditor, setCardsWithEditor] = useState<readonly string[]>([])
   const keepCard = useCallback((id: string) => {
     setCardsWithEditor((prev) => [...prev, id])
@@ -3204,18 +3213,18 @@ export function ResonanceCanvas({
           })}
 
           {annotations.map((annotation) => {
-            if (
+            const hasEditor = cardsWithEditor.includes(annotation.id)
+            if (!hasEditor && (
               inPlaceAnnotationIds.has(annotation.id)
               || hiddenArticleAnnotationIds.has(annotation.id)
               || inlineState.effectivelyInlinedIds.has(annotation.id)
-            ) return null
+            )) return null
             const box = annotationBoxes.get(annotation.id)
             const isFocused = focusedId === annotation.id
             const isSelected = activeSelectedSet.has(annotation.id)
             const inlinedContexts = inlinedContextsByHostId.get(annotation.id) ?? EMPTY_INLINED_CONTEXTS
             const hasInlinedFocus = inlinedContexts.some((entry) => entry.focused)
             const hasInlinedFocusOrSelect = hasInlinedFocus || inlinedContexts.some((entry) => entry.selected)
-            const hasEditor = cardsWithEditor.includes(annotation.id)
             const holdsDraft = hasEditor || inlineComposer?.parent.id === annotation.id
             if (cullRect && box && !isFocused && !isSelected && !hasInlinedFocusOrSelect && !holdsDraft && !boxIntersectsRect(box, cullRect)) {
               return null
@@ -3307,7 +3316,7 @@ export function ResonanceCanvas({
             >
               <div className="rc-inline-composer-head">
                 <strong>{`${t('reply')} → ${inlineComposer.parent.code}`}</strong>
-                <button type="button" className="rc-icon-btn" aria-label={t('cancel')} onClick={() => setInlineComposer(null)}>
+                <button type="button" className="rc-icon-btn" aria-label={t('cancel')} onClick={cancelReply}>
                   <CloseIcon size={14} />
                 </button>
               </div>
@@ -3335,7 +3344,7 @@ export function ResonanceCanvas({
                 </p>
               )}
               <div className="rc-popover-actions">
-                <Button variant="ghost" size="sm" onClick={() => setInlineComposer(null)} disabled={inlineBusy}>
+                <Button variant="ghost" size="sm" onClick={cancelReply} disabled={inlineBusy}>
                   {t('cancel')}
                 </Button>
                 <Button variant="primary" size="sm" onClick={() => void submitInlineComposer()} disabled={inlineBusy}>

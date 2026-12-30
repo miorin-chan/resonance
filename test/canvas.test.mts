@@ -43,7 +43,7 @@ async function openCanvas(watch: (signal: AbortSignal) => AsyncIterable<unknown>
   return {
     draw, inside, page, root, section,
     /** Presses a key, and tells whether the canvas took it. */
-    press(key: string, { on = new PageElement('BODY'), ...init }: { on?: PageElement; metaKey?: boolean; code?: string; taken?: boolean } = {}) {
+    press(key: string, { on = new PageElement('BODY'), ...init }: { on?: PageElement; metaKey?: boolean; shiftKey?: boolean; code?: string; taken?: boolean } = {}) {
       const event = Object.assign(new Event('keydown', { cancelable: true }), { key, composedPath: () => [on], ...init })
       let prevented = false
       event.preventDefault = () => { prevented = true }
@@ -136,6 +136,113 @@ test('the editor of a note that shows inside a card keeps that card', async () =
   all(draw(), (props) => props['aria-label'] === 'Edit')[0]!.onClick({ stopPropagation() {} })
   draw()
   assert.deepEqual(kept, ['a2'])
+})
+
+test('a card with an open editor stays when its paper opens', async () => {
+  const article = { ...note, anchor: { kind: 'article', materialId: 'm1' } }
+  const paper = (presentation: string) => ({ kind: 'snapshot', snapshot: { activity, annotations: [article], materials: [{
+    id: 'm1', code: 'M1', name: 'paper.md', format: 'markdown', mediaType: 'text/markdown', bytes: 1, presentation, articleAnnotationId: 'a1',
+    layout: { x: 0, y: 0, width: 720, height: 840, pinned: true },
+  }] } })
+  let open = (_event: object) => {}
+  const { draw } = await openCanvas(async function* () {
+    yield paper('collapsed')
+    yield await new Promise<object>((done) => { open = done })
+    await new Promise(() => {})
+  })
+  const card = () => all(draw(), (props) => props.annotation?.id === 'a1')[0]
+  const close = card()!.onOpenEditor('a1')
+  open(paper('expanded'))
+  await settle()
+  assert.ok(card(), 'the note is shown by its paper from now on, but not what people write')
+  close()
+  assert.equal(card(), undefined)
+})
+
+test('a reply keeps its text until people send or cancel it', async () => {
+  const { draw, press } = await openCanvas(async function* () { yield snapshot(note, { ...note, id: 'a2', code: 'A2' }); await new Promise(() => {}) })
+  const reply = (id: string) => {
+    const { annotation, onStartReply } = all(draw(), (props) => props.annotation?.id === id)[0]!
+    onStartReply(annotation)
+  }
+  const field = () => all(draw(), classed('rc-textarea'))[0]
+  reply('a1')
+  field()!.onChange({ currentTarget: { value: 'A long answer' } })
+  press('Escape')
+  assert.equal(field(), undefined)
+  reply('a1')
+  reply('a2')
+  assert.equal(field()!.value, 'A long answer')
+  all(draw(), (props) => props['aria-label'] === 'Cancel')[0]!.onClick()
+  reply('a1')
+  assert.equal(field()!.value, '')
+})
+
+test('undo takes back what people see beside it, also while other changes are on their way', async () => {
+  const sent: string[] = []
+  const answers: (() => void)[] = []
+  const { draw, press } = await openCanvas(async function* () { yield snapshot(note, { ...note, id: 'a2', code: 'A2' }); await new Promise(() => {}) }, {
+    mutate: ({ kind, id }: { kind: string; id: string }) => { sent.push(`${kind} ${id}`); return new Promise<void>((done) => { answers.push(done) }) },
+  })
+  const card = (id: string) => all(draw(), (props) => props.annotation?.id === id)[0]!
+  const message = () => all(draw(), (props) => 'onRetryConnection' in props)[0]!.deleteToast
+  const answer = async (which = 0) => { answers.splice(which, 1)[0]!(); await settle() }
+  const undo = async () => { draw(); press('z', { metaKey: true }); await settle() }
+
+  void card('a1').onDelete('a1', 1)
+  await answer()
+  assert.deepEqual(message(), { code: 'A1' })
+  void card('a1').onKeep('a1', 1)
+  await answer()
+  assert.equal(message(), null, 'its button would take back something else by now')
+
+  void card('a2').onKeep('a2', 1)
+  await undo()
+  await answer()
+  await answer()
+  await undo()
+  assert.deepEqual(sent, ['delete a1', 'keep a1', 'keep a2', 'markDeletion a1', 'markDeletion a2'])
+})
+
+test('undo and redo find the note that they have added, and not one like it, whatever the clocks say', async () => {
+  const passage = { kind: 'text', materialId: 'm1', quote: 'one', prefix: '', suffix: '', start: 0, end: 3 }
+  const reader = { id: 'm1', code: 'M1', name: 'notes.txt', format: 'text', mediaType: 'text/plain', bytes: 3, presentation: 'expanded', articleAnnotationId: null,
+    layout: { x: 0, y: 0, width: 720, height: 840, pinned: true } }
+  const mark = (id: string, createdAt: number) => ({ ...note, id, code: id, text: '', anchor: passage, createdAt })
+  const early = 1
+  const late = Date.now() * 2
+  let show = (_event: object) => {}
+  const sent: string[] = []
+  const { draw, press } = await openCanvas(async function* () {
+    for (;;) yield await new Promise<object>((done) => { show = done })
+  }, { mutate: async ({ kind, id }: { kind: string; id?: string }) => { sent.push(id ? `${kind} ${id}` : kind) } })
+  const now = async (...annotations: readonly object[]) => {
+    const shown = snapshot(...annotations)
+    show({ ...shown, snapshot: { ...shown.snapshot, materials: [reader] } })
+    await settle()
+    draw()
+  }
+  const key = async (shiftKey = false) => { draw(); press('z', { metaKey: true, ...(shiftKey && { shiftKey }) }); await settle(); draw() }
+
+  await now(mark('old', late))
+  all(draw(), (props) => 'onCreateAnchor' in props)[0]!.onCreateAnchor(passage)
+  await settle()
+  await now(mark('new', early), mark('old', late))
+  await key()
+  await now(mark('old', late))
+  await key(true)
+  await now(mark('again', early), mark('old', late))
+  await key()
+  assert.deepEqual(sent.splice(0), ['add', 'delete new', 'add', 'delete again'])
+
+  await now(note, { ...note, id: 'a2', code: 'A2', createdAt: late })
+  void all(draw(), (props) => props.annotation?.id === 'a1')[0]!.onDelete('a1', 1)
+  await settle()
+  await now({ ...note, id: 'a2', code: 'A2', createdAt: late })
+  await key()
+  await now({ ...note, id: 'a3', code: 'A3', createdAt: early }, { ...note, id: 'a2', code: 'A2', createdAt: late })
+  await key(true)
+  assert.deepEqual(sent, ['delete a1', 'add', 'delete a3'])
 })
 
 test('what people choose holds until the server shows it, or anything newer, or nothing', async () => {
