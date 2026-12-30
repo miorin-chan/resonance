@@ -49,6 +49,9 @@
   请自行记录这个错误，再抛出可以给人看的内容。
 - **安静的事件流**：没有变化时，`watch` 什么也不发送。
   请让代理保持这样的连接，否则每次断开，人都会短暂看到连接中断的提示。
+- **连接数**：画布打开期间，`watch` 一直占用一条连接。
+  使用 HTTP/1.1 时，浏览器对同一服务端最多只开六条，因此在标签页里打开六张画布后，其他请求都无法送达。
+  请使用 HTTP/2，也可以由服务端前面的代理提供。
 
 ## 存放
 
@@ -58,6 +61,7 @@
 - `new Workbench({ dirName })` 换用 `.resonance` 以外的名字。
 - `new Workbench({ blobs })` 把原件存到别处。`createDirectoryBlobStore(path)` 把所有画布的原件集中在一个文件夹，
   你自己的 `MaterialBlobStore` 可以把它们存在任何地方。
+  请为它的读取设定时限，因为对画布的修改可能要等读取完成。
   这时，人可以把原件备份到批注旁边。
 - `await workbench.close()` 结束全部事件流与回应，以及读取 PDF 的线程。
 
@@ -73,7 +77,7 @@
   批注与 Markdown 文档默认显示为纯文本，提供 `primitives.MarkdownText` 后才会排版；
   [`page.tsx`](../examples/standalone/page.tsx) 用 `react-markdown` 与 KaTeX 做到了这一点。
 - **位置**：画布不能放在 shadow root 里，也不能放进与它的脚本不同的窗口或框架。
-- **浏览器**：能正常显示画布的最早版本是 Chrome 123、Firefox 120 与 Safari 17.5。
+- **浏览器**：能正常显示画布的最早版本是 Chrome 123、Firefox 128 与 Safari 17.5。
   PDF 需要 2026 年 2 月或更新的浏览器，这是 PDF.js 的要求。
 
 ## 自己的输入框
@@ -105,5 +109,6 @@
   因为 PDF.js 与原件都经你的 `WorkbenchApi` 到达页面。
 - **打包后的服务端**：不要把本包打进产物（esbuild 里写作 `external: ['@miorin/resonance']`），
   并在服务运行的地方安装它，因为它从自己的文件夹里读取 PDF.js、线程代码和一个原生模块。
-  一定要打包时，把 `@miorin/resonance/node/pdf-worker` 作为单独的入口，打包成产物旁边的 `pdf-worker.js`，
-  或用 `pdfWorkerUrl` 指明它的位置，并照常安装 `pdfjs-dist` 与 `@napi-rs/canvas`。
+  一定要打包时，产物须是 ES 模块（`format: 'esm'`），并把 `@miorin/resonance/node/pdf-worker` 作为单独的入口，
+  打包成产物旁边的 `pdf-worker.js`，或用 `pdfWorkerUrl` 指明它的位置。
+  原生模块 `@napi-rs/canvas` 不能打进产物，要与 `pdfjs-dist` 一起安装在服务运行的地方。

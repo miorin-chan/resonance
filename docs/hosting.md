@@ -55,6 +55,9 @@ It runs one response at a time.
   Log the error yourself, and throw what people may read.
 - **Silent streams.** `watch` sends nothing while nothing changes.
   Let proxies keep such a connection open, or people see for a moment that it was lost each time one is cut.
+- **Number of connections.** `watch` holds one for as long as a canvas is open.
+  Over HTTP/1.1 a browser has only six for each server, so with six canvases open in tabs nothing else gets through.
+  Serve them over HTTP/2, which a proxy in front of your server can do for you.
 
 ## Storage
 
@@ -66,6 +69,7 @@ Files that already lie in the folder do not appear on the canvas by themselves.
 - `new Workbench({ blobs })` keeps the originals elsewhere.
   `createDirectoryBlobStore(path)` puts them into one folder for all canvases,
   and a `MaterialBlobStore` of your own puts them wherever you like.
+  Give its reads a time limit, because changes to a canvas can wait for them.
   People can then back originals up beside the notes.
 - `await workbench.close()` ends all streams and responses, and the thread that reads PDFs.
 
@@ -81,7 +85,7 @@ Its text is 14 px high unless you change it.
   Notes and Markdown documents appear as plain text until `primitives.MarkdownText` renders them;
   [`page.tsx`](../examples/standalone/page.tsx) does so with `react-markdown` and KaTeX.
 - **Place**: the canvas works neither inside a shadow root nor in another window or frame than its script.
-- **Browsers**: Chrome 123, Firefox 120, and Safari 17.5 are the oldest ones that show the canvas as intended.
+- **Browsers**: Chrome 123, Firefox 128, and Safari 17.5 are the oldest ones that show the canvas as intended.
   PDFs need a browser from February 2026 or later, because PDF.js does.
 
 ## An input box of your own
@@ -114,6 +118,6 @@ If yours already runs agents, let one of them answer, and use the parts that `su
   because PDF.js and the originals reach the page through your `WorkbenchApi`.
 - **Bundled servers.** Leave this package out of the bundle, in esbuild with `external: ['@miorin/resonance']`,
   and install it where the server runs: it opens PDF.js, a worker, and a native module from its own folder.
-  To bundle it after all, build `@miorin/resonance/node/pdf-worker` as an entry of its own
-  into `pdf-worker.js` beside your bundle, or pass its place as `pdfWorkerUrl`,
-  and keep `pdfjs-dist` and `@napi-rs/canvas` installed.
+  To bundle it after all, write ES modules (`format: 'esm'`), and build `@miorin/resonance/node/pdf-worker`
+  as an entry of its own into `pdf-worker.js` beside your bundle, or pass its place as `pdfWorkerUrl`.
+  Leave the native module `@napi-rs/canvas` out of the bundle, and install it and `pdfjs-dist` where the server runs.

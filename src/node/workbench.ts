@@ -55,7 +55,8 @@ export interface WorkbenchOptions {
   readonly fileMentions?: boolean
   /**
    * Where the module `@miorin/resonance/node/pdf-worker` is, for servers that have this package in their bundle.
-   * It has to be bundled as an entry of its own. Beside the server's bundle, as `pdf-worker.js`, it is found by itself.
+   * It has to be bundled as an entry of its own, and like the server as an ES module.
+   * Beside the server's bundle, as `pdf-worker.js`, it is found by itself.
    */
   readonly pdfWorkerUrl?: URL
   /** How the file of a canvas is read and written. Only tests need another way. */
