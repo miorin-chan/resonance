@@ -502,6 +502,11 @@ export const canvasStyles: string = `
   transform-origin: left top;
 }
 
+/* It comes while the mouse is still selecting. Until the mouse lets go, only the text below it counts. */
+.resonance-canvas .rc-reader-frame:active .rc-selection-fab:not(:active) {
+  pointer-events: none;
+}
+
 @media (hover: hover) {
   .resonance-canvas .rc-selection-fab:hover {
     background: var(--rc-user-soft);

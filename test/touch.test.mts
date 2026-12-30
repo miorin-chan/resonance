@@ -480,7 +480,8 @@ test('the button of a selection stands right above it, or on a phone clear of th
     const at = selectionFabCoords(rect(left, top, 50, height), text)
     return [at.left * zoom - 200, at.top * zoom]
   }
-  assert.deepEqual([place(false, 60, 200), place(true, 60, 200, { mouse: true })], [[60, 200 - 32 * zoom], [60, 200 - 32 * zoom]], 'the mouse of a tablet included')
+  assert.deepEqual([place(false, 60, 200), place(true, 60, 200, { mouse: true })], [[60, 200 - 32], [60, 200 - 32]], 'the mouse of a tablet included')
+  assert.deepEqual([place(false, 60, 30), place(false, 590, 200)], [[60, 40 + 6], [600 - 96, 200 - 32]], 'below it at the top of a reader, and never past its edge')
   assert.deepEqual(place(true, 60, 240), [60, 250 + 68])
   assert.deepEqual([place(true, -150, 200)[0], place(true, 390, 200)[0]], [48, 312])
   assert.deepEqual(place(true, 60, 500), [60, 500 - 68 - 28], 'above, when there is no room below')

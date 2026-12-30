@@ -135,8 +135,10 @@ function selectionFabCoords(range: Range | null, container: HTMLElement | null):
   const relLeft = (rangeRect.left - hostRect.left) / scaleX
   const relTop = (rangeRect.top - hostRect.top) / scaleY
   const relBottom = (rangeRect.bottom - hostRect.top) / scaleY
-  const localTop = relTop >= 36 ? relTop - 32 : relBottom + 6
-  const localLeft = Math.max(8, Math.min(width - 96, relLeft))
+  // On a canvas that is zoomed out the button keeps its size on the screen, and takes up more of the reader.
+  const unit = 1 / Math.min(1, scaleY)
+  const localTop = relTop >= 36 * unit ? relTop - 32 * unit : relBottom + 6 * unit
+  const localLeft = Math.max(8, Math.min(width - 96 * unit, relLeft))
   return { left: Math.round(localLeft), top: Math.round(localTop) }
 }
 
