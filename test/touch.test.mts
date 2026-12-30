@@ -48,7 +48,7 @@ const JSX = 'export const jsx = (type, props) => ({ type, props }); export const
 const bundled = build({
   stdin: {
     contents: `export { AnnotationNode, FINGER_HANDLES } from './AnnotationNode.tsx'; export { PdfViewer, RegionCapture, selectionFabCoords, TextAndMarkdownViewer } from './ReaderFrame.tsx'
-      export { ResonanceCanvas } from './ResonanceCanvas.tsx'; export { mount } from 'react'`,
+      export { ReaderToolbar } from './ReaderToolbar.tsx'; export { ResonanceCanvas } from './ResonanceCanvas.tsx'; export { mount } from 'react'`,
     resolveDir: resolve(import.meta.dirname, '../src/react'),
   },
   bundle: true, format: 'esm', platform: 'neutral', write: false,
@@ -463,28 +463,70 @@ test('the button of a selection stands right above it, or on a phone clear of th
   assert.deepEqual(place(true, 60, 210, { height: 400 }), [60, 508], 'on the text, when the only room above is under the bar at the top')
 })
 
-test('the words of a page stay when a finger lifts, because Safari may select them only then', async () => {
-  const { PdfViewer, mount } = await bundled
-  openPage()
+/** A paper as PDF.js opens it. Each page has its text in chunks, or an error in place of them. */
+const paper = (...pages: readonly (readonly object[][] | Error)[]) => ({
+  numPages: pages.length, getOutline: async () => [],
+  getPage: async (page: number) => {
+    const chunks = pages[page - 1]!
+    if (chunks instanceof Error) throw chunks
+    const stream = () => new ReadableStream({ start(to) { for (const items of chunks) to.enqueue({ items }); to.close() } })
+    // As in Safari, the stream can be read but not iterated.
+    return { getViewport: () => ({ width: 600, height: 800 }), streamTextContent: () => Object.assign(stream(), { [Symbol.asyncIterator]: undefined }) }
+  },
+})
+
+/** A reader that has opened a paper, with as much of PDF.js as that takes. */
+async function openPaper(document: object) {
+  const { PdfViewer, ReaderToolbar, mount } = await bundled
+  // Nobody types here, so the search need not wait for a pause.
+  Object.assign(openPage(), { setTimeout: setImmediate, clearTimeout: clearImmediate })
   Object.assign(globalThis, { Worker: class { addEventListener() {} } })
-  // As much of PDF.js as it takes to lay out a paper of one page.
+  // All readers share the PDF.js that the first one loads, so the paper takes the place of its bytes.
   URL.createObjectURL = () => `data:text/javascript,${encodeURIComponent(`
-    const paper = { numPages: 1, getPage: async () => ({ getViewport: () => ({ width: 600, height: 800 }) }), getOutline: async () => [] }
-    export const getDocument = () => ({ promise: Promise.resolve(paper) }), PDFWorker = { create() {} }
+    export const getDocument = ({ data }) => ({ promise: Promise.resolve(data) }), PDFWorker = { create() {} }
   `)}`
+  const t = createTranslator('en')
+  let toolbar: any
   const draw = mount(PdfViewer, {
-    t: createTranslator('en'), material: { id: 'm1', bytes: 1 }, bytes: new Uint8Array(), readerX: 0, readerY: 0, readerWidth: 680, headerHeight: 0,
+    t, material: { id: 'm1', bytes: 1 }, bytes: { slice: () => document }, readerX: 0, readerY: 0, readerWidth: 680, headerHeight: 0,
     camera: null, viewportSize: null, annotations: [], focusedAnnotationId: null, selectedIds: new Set(), lineageActiveIds: null, pulsedAnnotationId: null,
-    focusRequest: null, readPdfAsset: async () => '', onReportBodyGeometry() {}, onToolbarState() {},
+    focusRequest: null, readPdfAsset: async () => '', onReportBodyGeometry() {}, onPanToWorldRect() {}, onToolbarState(state: object) { toolbar = state },
   })
+  for (let i = 0; i < 500 && draw().props.role === 'status'; i++) await new Promise((done) => setTimeout(done, 5))
+  /** Types into the search field, and tells what stands beside it then. */
+  const search = async (words: string) => {
+    toolbar.setSearchOpen(true)
+    toolbar.setSearchQuery(words)
+    draw()
+    await new Promise(setImmediate)
+    draw()
+    return all(mount(ReaderToolbar, { state: toolbar, t })(), (props) => /rc-search-status/.test(props.className))[0]!.children
+  }
+  return { draw, search }
+}
+
+test('the words of a page stay when a finger lifts, because Safari may select them only then', async () => {
+  const { draw } = await openPaper(paper([]))
   const page = () => all(draw(), (props) => 'enableTextLayer' in props)[0]!
-  for (let i = 0; i < 500 && !page(); i++) await new Promise((done) => setTimeout(done, 5))
   const leave = (pointerType: string) => all(draw(), classed('rc-pdf-continuous'))[0]!.onPointerLeave({ pointerType })
   page().onPagePointerDown(1)
   leave('touch')
   assert.equal(page().enableTextLayer, true)
   leave('mouse')
   assert.equal(page().enableTextLayer, false)
+})
+
+test('a search finds words on every page, also where a stream cannot be iterated', async () => {
+  const { search } = await openPaper(paper(
+    [[{ str: 'Sparse', hasEOL: false }], [{ type: 'endMarkedContent' }, { str: 'atten-', hasEOL: true }], [{ str: 'tion', hasEOL: false }]],
+    [[{ str: 'sparse attention', hasEOL: true }]],
+  ))
+  assert.deepEqual([await search('sparse attention'), await search('dense')], ['1/2', 'No matches'])
+})
+
+test('a search that cannot read a page does not say that the words are nowhere', async () => {
+  const { search } = await openPaper(paper([[{ str: 'sparse', hasEOL: false }]], new Error('This page is damaged.')))
+  assert.equal(await search('dense'), 'Search failed')
 })
 
 test('the marks of a document follow a wide table that scrolls under them', async () => {

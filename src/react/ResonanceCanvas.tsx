@@ -115,7 +115,7 @@ function sameToolbarState(a: ReaderToolbarState | undefined, b: ReaderToolbarSta
         && a.searchQuery === b.searchQuery
         && a.searchMatchesCount === b.searchMatchesCount
         && a.activeMatchIdx === b.activeMatchIdx
-        && a.searchIndexing === b.searchIndexing
+        && a.searchStatus === b.searchStatus
         && a.regionMode === b.regionMode
       )
   }

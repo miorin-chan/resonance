@@ -9,6 +9,9 @@ export interface FlatOutlineItem {
   readonly depth: number
 }
 
+/** A search first indexes the text of all pages. It is `idle` before and after that, and `failed` when a page cannot be read. */
+export type PdfSearchStatus = 'idle' | 'indexing' | 'failed'
+
 export type ReaderToolbarState =
   | {
       readonly kind: 'pdf'
@@ -24,7 +27,7 @@ export type ReaderToolbarState =
       readonly searchQuery: string
       readonly searchMatchesCount: number
       readonly activeMatchIdx: number
-      readonly searchIndexing: boolean
+      readonly searchStatus: PdfSearchStatus
       readonly regionMode: boolean
       jumpToPage(page: number): void
       openOutlineItem(item: FlatOutlineItem): void
@@ -69,6 +72,21 @@ export interface ReaderToolbarProps {
   readonly paperTooltip?: string
   onFocusPaper(materialId: string): void
   t: Translate
+}
+
+function searchStatusText(
+  { searchStatus, searchQuery, searchMatchesCount, activeMatchIdx }: Extract<ReaderToolbarState, { kind: 'pdf' }>,
+  t: Translate,
+): string {
+  switch (searchStatus) {
+    case 'indexing':
+      return '…'
+    case 'failed':
+      return t('pdfSearchFailed')
+    case 'idle':
+      if (searchMatchesCount > 0) return `${activeMatchIdx + 1}/${searchMatchesCount}`
+      return searchQuery.trim() ? t('pdfSearchEmpty') : ''
+  }
 }
 
 function RegionBoxIcon() {
@@ -295,14 +313,8 @@ export const ReaderToolbar = memo(function ReaderToolbar({ state, showMaterialNa
                   }
                 }}
               />
-              <span className="rc-muted rc-search-status">
-                {state.searchIndexing
-                  ? '…'
-                  : state.searchMatchesCount > 0
-                    ? `${state.activeMatchIdx + 1}/${state.searchMatchesCount}`
-                    : state.searchQuery.trim()
-                      ? t('pdfSearchEmpty')
-                      : ''}
+              <span className={`${state.searchStatus === 'failed' ? 'rc-error-text' : 'rc-muted'} rc-search-status`}>
+                {searchStatusText(state, t)}
               </span>
               <button
                 type="button"

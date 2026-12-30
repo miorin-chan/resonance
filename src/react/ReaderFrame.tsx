@@ -3,6 +3,7 @@ import type { CSSProperties, KeyboardEvent, PointerEvent, RefObject } from 'reac
 import { boxIntersectsRect, screenToWorld, visibleWorldRect, type Box, type Camera } from '@miorin/spatial-canvas'
 import { useCounterScaleRef } from '@miorin/spatial-canvas/react'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, RenderTask, TextLayer } from 'pdfjs-dist'
+import type { TextContent } from 'pdfjs-dist/types/src/display/api.js'
 import {
   isInPlaceAnchorAnnotation, MAX_QUOTE, READER_MAX_SIZE, READER_MIN_SIZE,
   type Anchor, type Annotation, type MaterialSummary, type Rect, type WorkbenchApi,
@@ -20,7 +21,7 @@ import {
   createPdfDataFactory, loadPdfRuntime, materialBytesCache, pdfBitmapCache, PriorityRenderQueue,
   sharedPdfWorkerPool, type PdfJsModule, type SharedPdfWorkerLease,
 } from './pdf-runtime.js'
-import type { FlatOutlineItem, ReaderToolbarState } from './ReaderToolbar.js'
+import type { FlatOutlineItem, PdfSearchStatus, ReaderToolbarState } from './ReaderToolbar.js'
 
 export interface ReaderFocusRequest {
   readonly key: number
@@ -1620,6 +1621,19 @@ function flattenOutline(
   return out
 }
 
+/** The text of a page. Its stream has to be read, because `getTextContent` iterates it, which Safari 26.4 cannot. */
+async function readPageText(page: PDFPageProxy): Promise<string> {
+  const reader: ReadableStreamDefaultReader<TextContent> = page.streamTextContent().getReader()
+  let text = ''
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return text
+    for (const item of value.items) {
+      if ('str' in item) text += item.str + (item.hasEOL ? '\n' : ' ')
+    }
+  }
+}
+
 function findTextLayerMatchRects(
   layer: HTMLElement,
   bounds: DOMRectReadOnly,
@@ -1753,7 +1767,7 @@ const PdfViewer = memo(function PdfViewer({
   const [searchQuery, setSearchQuery] = useState('')
   const [searchMatches, setSearchMatches] = useState<readonly PdfSearchMatch[]>([])
   const [activeMatchIdx, setActiveMatchIdx] = useState(0)
-  const [searchIndexing, setSearchIndexing] = useState(false)
+  const [searchStatus, setSearchStatus] = useState<PdfSearchStatus>('idle')
   const pageTextsRef = useRef<Map<number, string>>(new Map())
   const pageProxyCacheRef = useRef<Map<number, Promise<PDFPageProxy>>>(new Map())
   const [selectedPageInfo, setSelectedPageInfo] = useState<{
@@ -1937,20 +1951,20 @@ const PdfViewer = memo(function PdfViewer({
 
   useEffect(() => {
     if (!searchOpen || !pdf || pdf === 'error') {
-      setSearchIndexing(false)
+      setSearchStatus('idle')
       return
     }
     const query = searchQuery.trim()
     if (!query) {
       setSearchMatches([])
       setActiveMatchIdx(0)
-      setSearchIndexing(false)
+      setSearchStatus('idle')
       return
     }
     let cancelled = false
     const timer = window.setTimeout(() => {
       void (async () => {
-        setSearchIndexing(true)
+        setSearchStatus('indexing')
         try {
           const total = pdf.document.numPages
           const pages: { page: number; text: string }[] = []
@@ -1960,8 +1974,7 @@ const PdfViewer = memo(function PdfViewer({
             if (text === undefined) {
               const p = await pdf.document.getPage(i)
               if (cancelled) return
-              const content = await p.getTextContent()
-              text = content.items.flatMap((item) => ('str' in item ? [item.str + (item.hasEOL ? '\n' : ' ')] : [])).join('')
+              text = await readPageText(p)
               pageTextsRef.current.set(i, text)
             }
             pages.push({ page: i, text })
@@ -1975,8 +1988,9 @@ const PdfViewer = memo(function PdfViewer({
           } else {
             setActiveMatchIdx(0)
           }
-        } finally {
-          if (!cancelled) setSearchIndexing(false)
+          setSearchStatus('idle')
+        } catch {
+          if (!cancelled) setSearchStatus('failed')
         }
       })()
     }, 160)
@@ -2105,7 +2119,7 @@ const PdfViewer = memo(function PdfViewer({
       searchQuery,
       searchMatchesCount: searchMatches.length,
       activeMatchIdx,
-      searchIndexing,
+      searchStatus,
       regionMode,
       jumpToPage: (p) => jumpToPageRef.current(p),
       openOutlineItem: (item) => { void openOutlineItemRef.current(item) },
@@ -2121,7 +2135,7 @@ const PdfViewer = memo(function PdfViewer({
     })
   }, [
     pdf, material.id, material.code, material.name, currentPage, outline, outlineOpen,
-    searchOpen, searchQuery, searchMatches, activeMatchIdx, searchIndexing, regionMode,
+    searchOpen, searchQuery, searchMatches, activeMatchIdx, searchStatus, regionMode,
   ])
 
   const renderQueue = useMemo(
