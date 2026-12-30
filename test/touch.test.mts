@@ -475,7 +475,7 @@ const paper = (...pages: readonly (readonly object[][] | Error)[]) => ({
   },
 })
 
-/** A reader that has opened a paper, with as much of PDF.js as that takes. */
+/** A reader that has opened a paper, or got an error in place of it, with as much of PDF.js as that takes. */
 async function openPaper(document: object) {
   const { PdfViewer, ReaderToolbar, mount } = await bundled
   // Nobody types here, so the search need not wait for a pause.
@@ -483,7 +483,8 @@ async function openPaper(document: object) {
   Object.assign(globalThis, { Worker: class { addEventListener() {} } })
   // All readers share the PDF.js that the first one loads, so the paper takes the place of its bytes.
   URL.createObjectURL = () => `data:text/javascript,${encodeURIComponent(`
-    export const getDocument = ({ data }) => ({ promise: Promise.resolve(data) }), PDFWorker = { create() {} }
+    const open = async (paper) => { if (paper instanceof Error) throw paper; return paper }
+    export const getDocument = ({ data }) => ({ promise: open(data), destroy: async () => {} }), PDFWorker = { create() {} }
   `)}`
   const t = createTranslator('en')
   let toolbar: any
@@ -514,6 +515,11 @@ test('the words of a page stay when a finger lifts, because Safari may select th
   assert.equal(page().enableTextLayer, true)
   leave('mouse')
   assert.equal(page().enableTextLayer, false)
+})
+
+test('a paper that cannot be opened says so', async () => {
+  const { draw } = await openPaper(new Error('Invalid PDF structure.'))
+  assert.equal(draw().props.children, 'Could not open material.')
 })
 
 test('a search finds words on every page, also where a stream cannot be iterated', async () => {

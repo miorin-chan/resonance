@@ -2263,8 +2263,8 @@ const PdfViewer = memo(function PdfViewer({
     }, false)
   }, [layout])
 
-  if (!pdf || !layout) return <p className="rc-reader-status" role="status">{t('readerLoading')}</p>
   if (pdf === 'error') return <p className="rc-reader-status rc-error-text" role="alert">{t('readerError')}</p>
+  if (!pdf || !layout) return <p className="rc-reader-status" role="status">{t('readerLoading')}</p>
 
   const activeMatch = searchOpen && searchMatches.length > 0 ? searchMatches[activeMatchIdx] : undefined
   const activeQuery = searchOpen ? searchQuery.trim() : ''
