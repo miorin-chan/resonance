@@ -2983,8 +2983,7 @@ export const canvasStyles: string = `
   }
 }
 
-.resonance-canvas .rc-composer-send:not(:disabled),
-.resonance-canvas .rc-composer-send:hover:not(:disabled) {
+.resonance-canvas .rc-composer-btn.rc-composer-send:not(:disabled) {
   background: var(--rc-accent);
   color: var(--rc-background);
 }
