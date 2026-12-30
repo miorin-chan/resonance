@@ -1,6 +1,6 @@
 {
   "name": "@miorin/resonance",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "MIT",
   "type": "module",
   "description": "A canvas on which people and a language model read and annotate together, for any React page with a Node.js server.",
@@ -54,7 +54,7 @@
     "node": "^22.18.0 || >=24.11.0"
   },
   "dependencies": {
-    "@miorin/spatial-canvas": "link:../spatial-canvas",
+    "@miorin/spatial-canvas": "0.1.2",
     "pdfjs-dist": "6.3.289",
     "unpdf": "2.2.2",
     "zod": "4.6.6"
