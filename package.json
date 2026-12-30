@@ -1,6 +1,6 @@
 {
   "name": "@miorin/resonance",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "MIT",
   "type": "module",
   "description": "Isomorphic spatial co-reading canvas, immutable DAG annotation model, PDF/Markdown reader, and workbench engine.",
@@ -48,7 +48,7 @@
     "node": "^22.18.0 || >=24.11.0"
   },
   "dependencies": {
-    "@miorin/spatial-canvas": "link:../spatial-canvas",
+    "@miorin/spatial-canvas": "0.1.1",
     "pdfjs-dist": "6.3.289",
     "unpdf": "2.2.2",
     "zod": "4.6.6"

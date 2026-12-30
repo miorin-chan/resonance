@@ -3,4 +3,4 @@ allowBuilds:
   'esbuild@0.28.2': false
 
 minimumReleaseAgeExclude:
-  - '@miorin/spatial-canvas@0.1.0'
+  - '@miorin/spatial-canvas@0.1.1'

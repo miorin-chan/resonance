@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6 — 2026-12-30
+
+- Pan, zoom and arrange the co-reading canvas by touch with `@miorin/spatial-canvas` 0.1.1.
+- Keep highlights aligned when scrolling wide tables and allow region selection over an existing highlight.
+- Fix PDF text search in Safari and report when a PDF cannot be opened or searched.
+
 ## 0.1.5 — 2026-12-29
 
 - Build the canvas camera, dot grid, and edges on `@miorin/spatial-canvas`.
