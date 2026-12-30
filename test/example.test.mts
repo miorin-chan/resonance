@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { IncomingMessage, ServerResponse } from 'node:http'
 import { Socket } from 'node:net'
@@ -77,6 +78,17 @@ test('the example tells what a page gets wrong from what goes wrong on the serve
   mkdirSync(join(cwd, '.resonance'))
   writeFileSync(join(cwd, '.resonance', 'workbench.json'), '{')
   assert.deepEqual([await answer('watch'), await answer('mutate', '{"kind":"backupToWorkspace"}'), log.callCount()], [500, 500, 2])
+})
+
+test('a page can send all of a request that is refused at once', async () => {
+  let left = 40
+  const incoming = Object.assign(new IncomingMessage(new Socket()), {
+    method: 'POST', url: '/api/submit', headers: { host: 'localhost' },
+    _read(this: IncomingMessage) { this.push(left-- > 0 ? Buffer.alloc(64 * 1024) : null) },
+  })
+  const sent = once(incoming, 'end')
+  await answer(async () => new Response(null, { status: 403 }), incoming, new ServerResponse(incoming))
+  await sent
 })
 
 test('a page that leaves before its answer is ready does not end the server', async () => {

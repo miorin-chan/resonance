@@ -15,13 +15,15 @@ export async function answer(
       method: incoming.method,
       headers: incoming.headers as Record<string, string>,
       signal: gone.signal,
-      ...(incoming.method === 'POST' ? { body: Readable.toWeb(incoming) as BodyInit, duplex: 'half' } : {}),
+      ...(incoming.method === 'POST' ? { body: Readable.toWeb(incoming) as RequestInit['body'], duplex: 'half' } : {}),
     })
   } catch {
     outgoing.writeHead(400).end()
     return
   }
   const response = await handle(request)
+  // A browser reads the answer once it has sent everything, so whatever the handler has left of the body goes the same way.
+  if (request.body && !request.bodyUsed) void request.body.pipeTo(new WritableStream()).catch(() => undefined)
   outgoing.writeHead(response.status, Object.fromEntries(response.headers))
   if (!response.body) {
     outgoing.end()
