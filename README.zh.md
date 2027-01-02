@@ -120,5 +120,5 @@ const responder: Responder = {
 
 ```sh
 pnpm install --frozen-lockfile
-npm run check
+pnpm run check
 ```

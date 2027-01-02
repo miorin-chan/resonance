@@ -123,5 +123,5 @@ It covers access, sessions, errors, storage, themes and components, an input box
 
 ```sh
 pnpm install --frozen-lockfile
-npm run check
+pnpm run check
 ```

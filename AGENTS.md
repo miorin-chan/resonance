@@ -36,7 +36,7 @@ Package-specific rules for `@miorin/resonance`, supplementing the enclosing work
 
 ## Verification
 
-- Run `npm run check` (`build`, `typecheck`, `test:unit`, and `scripts/build.mts --check`)
+- Run `pnpm run check` (`build`, `typecheck`, `test:unit`, and `scripts/build.mts --check`)
   before reporting changes complete.
 - After changes to the canvas, look at the example in an empty folder (`node examples/standalone/server.mts <folder>`)
   in light and dark, and at 390 px width.
